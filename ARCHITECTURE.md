@@ -60,10 +60,11 @@ Each environment (test, prod, and optionally others like staging) is described b
 Every source is turned into the same normalized structure, and every check is a comparison between snapshots.
 
 ```
-Snapshot
-  id, layer (code|db|config), source (git|db|shadow|files), environment, ref, captured_at
-  objects: Map<ObjectKey, ObjectVersion>
-  edges:   Set<(ObjectKey → ObjectKey, kind)>        # imports, calls, reads, FKs, view deps, code→db refs
+Snapshot                                            # core/src/deployrisk/engine/model.py
+  meta:    layer (code|db|config), source, environment, ref, captured_at
+  objects: Map<ObjectKey, ObjectVersion>               # all in meta.layer
+  edges:   Set<Edge(src → dst, kind)>                  # src is in this snapshot; dst may be anywhere
+           kinds: imports, uses_package, calls, reads, writes, depends_on, reads_config
 
 ObjectKey      = (kind, namespace, name)
                  e.g. (FILE,     -,       src/lib/points.ts)
@@ -71,7 +72,7 @@ ObjectKey      = (kind, namespace, name)
                       (COLUMN,   loyalty, campaign.max_bonus_points)
                       (CONFIG,   -,       CAMPAIGN_CAP_ENABLED)
                       (PACKAGE,  npm,     date-fns)
-ObjectVersion  = { normalized_text?, hash, metadata }   # config values are stored as hashes only
+ObjectVersion  = { hash, text?, metadata }      # equal hash = same object; text only for diffs
 ```
 
 The same finding codes work across layers. `INTERSECTING_DRIFT` means the same thing whether the path goes through TypeScript imports, SQL function calls, or **from code into the database**.
@@ -100,7 +101,7 @@ Every comparison is now **catalog against catalog**, the same normal form on bot
 **Baseline (DB only, optional).** `test ≠ prod` says that an object differs, but not which side changed. With a baseline (prod as of the last release), the direction is known: `prod ≠ baseline` means it changed on prod, e.g. a hotfix. The baseline can be a live DB or a saved snapshot. DeployRisk will save one after each successful deployment. Without one, DB drift is reported without a direction.
 
 ### 3.3 Config snapshots
-- Key → value **hash**. Values are never stored or shown, because they may be secrets. A report says "`PAYMENT_TIMEOUT` differs between test and prod" without showing either value.
+- Key → **keyed digest** of the value (HMAC-SHA256 with a random key per analysis run). Values are never stored or shown, because they may be secrets. A plain hash of a short value like `true` or `180` could be reversed by guessing; a per-run key makes stored digests useless outside that run. A report says "`PAYMENT_TIMEOUT` differs between test and prod" without showing either value.
 - `.env`, JSON and YAML are flattened to dotted keys.
 - Keys that are expected to differ per environment (connection strings, hostnames) are listed under `config.env_specific` in `deployrisk.yml` and never reported as drift.
 
@@ -337,3 +338,6 @@ deployrisk/
 | 2026-12-09 | Graph paths must keep one direction; sharing a dependency doesn't connect two objects. |
 | 2026-12-09 | New finding `PROD_CHANGE_REVERTED`: a release that would undo a prod-only change (e.g. a hotfix lost because the release branch was cut from an old tag). |
 | 2026-12-09 | Code comparison between release and test uses git **patch-id**, so cherry-picked commits count as tested. |
+| 2026-12-09 | Snapshots and reports serialize to **deterministic JSON** with a `schema_version`, so saved baselines are byte-stable and diffable. |
+| 2026-12-09 | Config values are compared through a **per-run HMAC**, not a plain hash. |
+| 2026-12-09 | Finding codes, their check and default severity live in one registry (`FINDING_SPECS`); a test keeps ARCHITECTURE §4 and `demo/EXPECTED.md` in sync with it. |

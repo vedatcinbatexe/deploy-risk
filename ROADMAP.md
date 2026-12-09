@@ -50,14 +50,18 @@ A small **Next.js (App Router, TypeScript)** app, `loyalty-web`, on top of the s
 
 **Done when:** the script builds the repo with stable branch contents, and a test checks the branch layout and the seeded differences. ✅ `make seed` builds it, the SHAs are identical on every rebuild, and `core/tests/test_demo_app_repo.py` guards the branch diffs, the untested commit (by patch-id) and the reverted hotfix.
 
-### A2. Snapshot model ⬜
+### A2. Snapshot model ✅
 - `engine/model.py`: `Layer` (code, db, config), `ObjectKind`, `ObjectKey(kind, namespace, name)`, `ObjectVersion`, `Edge(src, dst, kind)`, `Snapshot`, `Finding`, `Severity`, `Report`.
 - DB kinds: `TABLE`, `COLUMN`, `CONSTRAINT`, `INDEX`, `VIEW`, `MATERIALIZED_VIEW`, `FUNCTION`, `PROCEDURE`, `TRIGGER`, `SEQUENCE`, `TYPE`, `SCHEMA`. Code kinds: `FILE`, `PACKAGE`. Config kind: `CONFIG`.
 - Tables are a parent object plus child objects (columns, constraints, indexes), so diffs are granular.
 - `SnapshotDiff`: added, removed and changed keys between two snapshots.
 - JSON serialization, so snapshots can be saved and compared offline.
 
-**Done when:** the model has unit tests and a snapshot round-trips through JSON losslessly.
+**Done when:** the model has unit tests and a snapshot round-trips through JSON losslessly. ✅
+- `engine/model.py`: keys, versions, edges, snapshots (with invariants: one layer per snapshot, every edge starts inside it), `SnapshotDiff`, `content_hash`, and `config_value_digest` (per-run HMAC).
+- `engine/findings.py`: `Severity`, `Check`, `FindingCode` with the `FINDING_SPECS` registry, `SourceLocation`, `Finding`, `Report` (sorted most severe first).
+- `engine/jsonutil.py`: deterministic `dumps` / `loads`; both documents carry a `schema_version`.
+- 40 new tests (60 in total, 99% coverage), including a check that ARCHITECTURE §4 and `demo/EXPECTED.md` use exactly the registered codes and default severities.
 
 ### A3. SQL body normalization ⬜
 - `engine/normalize/sql.py`: for function and procedure bodies (which Postgres stores verbatim): strip comments (configurable), collapse whitespace, and lowercase keywords and unquoted identifiers **outside string literals and quoted identifiers**.
