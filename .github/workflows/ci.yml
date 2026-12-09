@@ -88,6 +88,7 @@ jobs:
           config: demo/deployrisk.yml
           release-ref: release/142-flawed
           sql-patch: demo/patches/flawed
+          coverage: demo/coverage/flawed.lcov
           comment: "false"
           out-dir: reports/flawed
 
@@ -98,6 +99,7 @@ jobs:
           config: demo/deployrisk.yml
           release-ref: release/142
           sql-patch: demo/patches/good
+          coverage: demo/coverage/good.lcov
           comment: "false"
           out-dir: reports/good
 
@@ -107,8 +109,8 @@ jobs:
           GOOD: ${{ steps.good.outcome }} ${{ steps.good.outputs.verdict }} ${{ steps.good.outputs.level }} ${{ steps.good.outputs.score }} ${{ steps.good.outputs.findings }}
         run: |
           echo "flawed: $FLAWED"; echo "good: $GOOD"
-          test "$FLAWED" = "failure fail BLOCKER 100 22"
-          test "$GOOD" = "success warn HIGH 50 10"
+          test "$FLAWED" = "failure fail BLOCKER 100 26"
+          test "$GOOD" = "success warn HIGH 65 13"
 
       - name: Keep the reports
         if: always()

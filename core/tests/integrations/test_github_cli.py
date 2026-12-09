@@ -39,6 +39,7 @@ def actions_env(tmp_path: Path, demo_repo: Path, monkeypatch: pytest.MonkeyPatch
         "repo": str(demo_repo),
         "database": {"schemas": ["loyalty", "reporting"]},
         "config": {"env_specific": ["DATABASE_URL"]},
+        "tests": {"db": ["db/tests/*.sql"]},  # changed by the PR, but not a patch
         "environments": {
             "test": {"git_ref": "env/test", "config": str(DEMO / "config" / "test.env")},
             "prod": {"git_ref": "env/prod", "config": str(DEMO / "config" / "prod.env")},

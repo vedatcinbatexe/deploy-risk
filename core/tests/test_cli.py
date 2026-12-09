@@ -1,4 +1,5 @@
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -6,8 +7,10 @@ import yaml
 from typer.testing import CliRunner
 
 from deployrisk import __version__
+from deployrisk.cli.common import load
 from deployrisk.cli.main import app
 from deployrisk.engine.findings import FindingCode, Report
+from deployrisk.runner import _db_tests
 from tests.sql_files import DEMO
 
 runner = CliRunner()
@@ -61,6 +64,46 @@ def test_analyze_code_only(tmp_path: Path, demo_repo: Path) -> None:
     good = runner.invoke(app, ["analyze", "-c", str(config), "--release-ref", "release/142"])
     assert good.exit_code == 0  # HIGH < blocker
     assert good.stdout.startswith("# DeployRisk: `release/142`")
+
+
+def test_analyze_code_with_coverage(tmp_path: Path, demo_repo: Path) -> None:
+    (tmp_path / "coverage").mkdir()
+    shutil.copy(DEMO / "coverage" / "good.lcov", tmp_path / "coverage" / "lcov.info")
+    modules = [{"name": "points", "paths": ["src/app/api/points"]}]
+    config = project_file(tmp_path, demo_repo, tests={"coverage": ["coverage/*.info"]},
+                          modules=modules)  # fmt: skip
+    out = tmp_path / "report.json"
+    args = ["analyze", "-c", str(config), "--release-ref", "release/142", "-f", "json"]
+    assert runner.invoke(app, [*args, "-o", str(out)]).exit_code == 0
+    report = Report.from_json(json.loads(out.read_text(encoding="utf-8")))
+    untested = {f.subject.display() for f in report.with_code(FindingCode.UNTESTED_CHANGE)}
+    assert untested == {"src/app/api/points/expiring/route.ts", "src/components/CampaignBadge.tsx"}
+    assert report.test_impact is not None
+    assert report.test_impact["db_assessed"] is False  # code only: no DB tests assessed
+    assert report.test_impact["modules"] == {
+        "(other)": {"tested": 3, "partially tested": 0, "untested": 1},
+        "points": {"tested": 0, "partially tested": 0, "untested": 1},
+    }  # fmt: skip
+    assert report.release["tests"] == {"coverage_files": 13, "db_test_files": None}
+
+    # --coverage replaces tests.coverage; an unreadable report is an input error
+    bad = tmp_path / "bad.info"
+    bad.write_text("DA:1,1\n")
+    result = runner.invoke(app, [*args, "--coverage", str(bad)])
+    assert (result.exit_code, "DA before SF" in result.output) == (2, True)
+    (tmp_path / "coverage" / "lcov.info").unlink()
+    result = runner.invoke(app, args)
+    assert result.exit_code == 2
+    assert "tests.coverage matches no file" in result.output
+
+
+def test_db_tests_from_the_working_tree(tmp_path: Path) -> None:
+    """A DB-only run has no release ref: pgTAP files are read from the checkout."""
+    (tmp_path / "db" / "tests").mkdir(parents=True)
+    (tmp_path / "db" / "tests" / "calc.sql").write_text("SELECT loyalty.calc(1);")
+    (tmp_path / "db" / "patch.sql").write_text("SELECT 1;")
+    project = load(project_file(tmp_path, tests={"db": ["db/tests/*.sql"]}))
+    assert _db_tests(project, None) == {"db/tests/calc.sql": "SELECT loyalty.calc(1);"}
 
 
 @pytest.mark.parametrize(

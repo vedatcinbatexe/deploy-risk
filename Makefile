@@ -53,9 +53,11 @@ DEMO_ENV := DEPLOYRISK_TEST_DSN=$(RO_DSN)@localhost:54321/app \
 .PHONY: demo
 demo: ## Analyze both demo releases; reports in demo/.generated/ (needs `make up seed`)
 	cd demo && $(DEMO_ENV) ../$(BIN)/deployrisk analyze --release-ref release/142 \
-		--sql-patch patches/good -o .generated/report-good.md --fail-on never
+		--sql-patch patches/good --coverage coverage/good.lcov \
+		-o .generated/report-good.md --fail-on never
 	cd demo && $(DEMO_ENV) ../$(BIN)/deployrisk analyze --release-ref release/142-flawed \
-		--sql-patch patches/flawed -o .generated/report-flawed.md --fail-on never
+		--sql-patch patches/flawed --coverage coverage/flawed.lcov \
+		-o .generated/report-flawed.md --fail-on never
 
 .PHONY: docker-build
 docker-build: ## Build the core CLI image

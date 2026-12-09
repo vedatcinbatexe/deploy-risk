@@ -34,6 +34,11 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-16
           echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
 
+      - name: Run the tests with coverage (evidence for Test Impact)
+        run: |
+          npm ci
+          npx vitest run --coverage --coverage.reporter=lcov  # → coverage/lcov.info
+
       - name: DeployRisk
         id: deployrisk
         uses: vedatcinbatexe/deploy-risk@main  # pin a release tag once v0.2.0 is out
@@ -41,6 +46,7 @@ jobs:
           config: deployrisk.yml
           patch-root: |
             db/patches
+          coverage: coverage/lcov.info  # or tests.coverage in deployrisk.yml
           fail-on: blocker
           warn-on: high
         env:

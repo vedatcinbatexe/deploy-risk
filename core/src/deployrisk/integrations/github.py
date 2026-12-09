@@ -14,6 +14,7 @@ import urllib.request
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 from urllib.error import HTTPError, URLError
@@ -140,15 +141,20 @@ def upsert_comment(client: GitHubClient, pr: PullRequest, body: str) -> tuple[st
 
 
 # --- the SQL patch a PR changes ----------------------------------------------------------
-def find_patch(repo: GitRepo, base: str, head: str, roots: Iterable[str]) -> str | None:
+def find_patch(repo: GitRepo, base: str, head: str, roots: Iterable[str],
+               exclude: Iterable[str] = ()) -> str | None:  # fmt: skip
     """The patch (a folder, .zip or .sql directly under a root) the PR changes.
 
     None if it changes none; an error if it changes more than one, because a
-    run analyzes one patch.
+    run analyzes one patch. ``exclude``: globs of files that aren't patches
+    (the project's pgTAP tests, often next to the migrations).
     """
     folders = [PurePosixPath(r.strip("/")) for r in roots if r.strip("/")]
+    skip = tuple(exclude)
     found: set[str] = set()
     for path in map(PurePosixPath, repo.changed_files(base, head)):
+        if any(fnmatchcase(str(path), pattern) for pattern in skip):
+            continue
         for root in folders:
             if path.is_relative_to(root) and path != root:
                 found.add(str(root / path.relative_to(root).parts[0]))

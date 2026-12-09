@@ -9,6 +9,7 @@ from typing import Annotated
 import typer
 
 from deployrisk.engine.analysis import build_report, run_checks
+from deployrisk.engine.checks.test_impact import summarize
 from deployrisk.engine.findings import Report, Severity
 from deployrisk.project import Project, ProjectError, load_project
 from deployrisk.runner import Request, RunError, build_release
@@ -57,7 +58,8 @@ def analyze_loaded(project: Project, request: Request) -> Report:
     except RunError as exc:
         raise fail(str(exc)) from exc
     findings = run_checks(release, max_hops=project.max_hops)
-    return build_report(findings, release=info, ignore=project.ignore, severity=project.severity)
+    return build_report(findings, release=info, ignore=project.ignore, severity=project.severity,
+                        test_impact=summarize(release, project.modules))  # fmt: skip
 
 
 def summary_line(report: Report, out: Path | None = None) -> str:

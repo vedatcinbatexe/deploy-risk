@@ -364,7 +364,7 @@ class _CatalogReader:
                 self.edges.add(Edge(view, target, kind))
 
     def _read_body_references(self) -> None:
-        index = _NameIndex.build(self.objects.keys(), self._types)
+        index = NameIndex.build(self.objects.keys(), self._types)
         for key, (language, body) in self._bodies.items():
             if language not in _ANALYZED_LANGUAGES:
                 continue
@@ -396,7 +396,7 @@ class BodyReferences:
 
 
 @dataclass(frozen=True, slots=True)
-class _NameIndex:
+class NameIndex:
     """Lookup of routine and relation keys by (schema, name)."""
 
     schemas: frozenset[str]
@@ -405,7 +405,7 @@ class _NameIndex:
     types: frozenset[tuple[str, str]]
 
     @classmethod
-    def build(cls, keys: Iterable[ObjectKey], types: Iterable[tuple[str, str]] = ()) -> _NameIndex:
+    def build(cls, keys: Iterable[ObjectKey], types: Iterable[tuple[str, str]] = ()) -> NameIndex:
         schemas: set[str] = set()
         routines: dict[tuple[str, str], list[ObjectKey]] = defaultdict(list)
         relations: dict[tuple[str, str], ObjectKey] = {}
@@ -427,7 +427,7 @@ _WRITE_WORDS: Final = frozenset({"update", "truncate"})
 _RELATION_LEADS: Final = frozenset({"from", "join", "update", "into", "table", "truncate"})
 
 
-def extract_body_references(body: str, *, own_schema: str, index: _NameIndex) -> BodyReferences:
+def extract_body_references(body: str, *, own_schema: str, index: NameIndex) -> BodyReferences:
     """Find the routines and relations a function body uses.
 
     - ``schema.name(`` is a call, ``schema.name`` elsewhere a relation (or a
@@ -484,7 +484,7 @@ def extract_body_references(body: str, *, own_schema: str, index: _NameIndex) ->
 
 
 def _resolve(
-    index: _NameIndex, schemas: list[str], name: str, *, call: bool
+    index: NameIndex, schemas: list[str], name: str, *, call: bool
 ) -> list[ObjectKey] | None:
     for schema in schemas:
         if call and (found := index.routines.get((schema, name))):

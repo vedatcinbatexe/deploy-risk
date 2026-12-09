@@ -29,6 +29,9 @@ inputs:
   comment:
     description: Post or update a single DeployRisk comment on the pull request.
     default: "true"
+  coverage:
+    description: lcov files from the test run, one per line (Test Impact). Default, tests.coverage in the config.
+    default: ""
   baseline:
     description: Use the prod baseline, if configured, to tell the direction of DB drift.
     default: "true"
@@ -87,6 +90,7 @@ runs:
         INPUT_WARN_ON: ${{ inputs.warn-on }}
         INPUT_COMMENT: ${{ inputs.comment }}
         INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_COVERAGE: ${{ inputs.coverage }}
         INPUT_OUT_DIR: ${{ inputs.out-dir }}
         DEPLOYRISK_GITHUB_TOKEN: ${{ inputs.github-token }}
       run: |
@@ -97,6 +101,9 @@ runs:
         while IFS= read -r root; do
           [[ -n "${root// }" ]] && args+=(--patch-root "$root")
         done <<< "$INPUT_PATCH_ROOT"
+        while IFS= read -r lcov; do
+          [[ -n "${lcov// }" ]] && args+=(--coverage "$lcov")
+        done <<< "$INPUT_COVERAGE"
         [[ "$INPUT_COMMENT" == "true" ]] || args+=(--no-comment)
         [[ "$INPUT_BASELINE" == "true" ]] || args+=(--no-baseline)
         deployrisk github "${args[@]}"

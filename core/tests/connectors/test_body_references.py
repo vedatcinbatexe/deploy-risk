@@ -2,7 +2,7 @@ import pytest
 
 from deployrisk.connectors.postgres_catalog import (
     BodyReference,
-    _NameIndex,
+    NameIndex,
     extract_body_references,
 )
 from deployrisk.engine.model import EdgeKind, ObjectKey, ObjectKind
@@ -14,7 +14,7 @@ TXN = ObjectKey(K.TABLE, "loyalty", "txn")
 ACCOUNT = ObjectKey(K.TABLE, "loyalty", "account")
 AUDIT = ObjectKey(K.TABLE, "public", "audit_log")
 SUMMARY = ObjectKey(K.VIEW, "loyalty", "v_member_summary")
-INDEX = _NameIndex.build(
+INDEX = NameIndex.build(
     [CALC, BONUS, TXN, ACCOUNT, AUDIT, SUMMARY, ObjectKey(K.SCHEMA, "reporting", "reporting")],
     types=[("loyalty", "tier_code")],
 )

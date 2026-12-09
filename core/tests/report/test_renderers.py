@@ -46,6 +46,35 @@ def test_markdown() -> None:
     assert "```sql\nUPDATE t\nSET a = 1;\n```" in text
     assert "| UNRELATED_DRIFT | `reporting.v` | owned by BI |" in text
     assert "## Drift Detection" in text
+    assert "Test coverage of the change" not in text  # no evidence given
+
+
+SUMMARY = {
+    "modules": {"points": {"tested": 2, "partially tested": 1, "untested": 1}, "x|y": "junk"},
+    "total": {"tested": 2, "partially tested": 1, "untested": 1},
+    "tested_percent": 50, "code_assessed": True, "db_assessed": False,
+}  # fmt: skip
+
+
+def test_markdown_test_impact_section() -> None:
+    with_summary = build_report(report().findings, test_impact=SUMMARY)
+    text = render(with_summary, Format.MD)
+    assert (
+        "## Test coverage of the change\n\n**50%** of the changed objects were exercised "
+        "by a test (evidence: code (lcov))." in text
+    )
+    assert "| points | 2 | 1 | 1 |" in text
+    assert "x|y" not in text  # malformed rows are skipped
+    nothing = build_report([], test_impact={**SUMMARY, "tested_percent": None, "db_assessed": True})
+    assert "Nothing assessable changed (code (lcov), DB (pgTAP))." in render(nothing, Format.MD)
+
+
+def test_json_round_trip_with_test_impact() -> None:
+    original = build_report(report().findings, test_impact=SUMMARY)
+    document = json.loads(render(original, Format.JSON))
+    assert document["test_impact"]["tested_percent"] == 50
+    assert Report.from_json(document) == original
+    assert "test_impact" not in json.loads(render(report(), Format.JSON))
 
 
 def test_json_is_a_versioned_report_with_points() -> None:

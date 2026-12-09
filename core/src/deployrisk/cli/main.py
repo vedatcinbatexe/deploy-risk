@@ -97,11 +97,19 @@ def analyze(
     baseline: Annotated[
         bool, typer.Option(help="Use the prod baseline, if configured, to tell drift direction.")
     ] = True,
+    coverage: Annotated[
+        list[Path] | None,
+        typer.Option(help="lcov file (repeatable). Default: tests.coverage in deployrisk.yml."),
+    ] = None,
 ) -> None:
     """Analyze a release against test and prod, and report its risk."""
-    report, _ = analyze_project(
-        config, Request(release_ref, sql_patch.resolve() if sql_patch else None, baseline)
+    request = Request(
+        release_ref,
+        sql_patch.resolve() if sql_patch else None,
+        baseline,
+        coverage=tuple(p.resolve() for p in coverage or ()),
     )
+    report, _ = analyze_project(config, request)
     threshold = fail_on.severity
     text = render(report, fmt, fail_on=threshold or Severity.BLOCKER)
     if out is None:

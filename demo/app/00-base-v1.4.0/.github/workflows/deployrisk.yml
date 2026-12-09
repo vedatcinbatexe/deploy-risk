@@ -27,6 +27,14 @@ jobs:
         with:
           fetch-depth: 0  # env/test and env/prod
 
+      - name: Run the tests with coverage (evidence for Test Impact)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          npm install --no-package-lock --no-audit --no-fund --loglevel=error
+          npx vitest run --coverage || echo "::warning::some tests failed"
+
       - name: Get the simulated environments
         uses: actions/checkout@v4
         with:

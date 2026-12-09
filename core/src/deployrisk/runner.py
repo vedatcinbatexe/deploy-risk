@@ -7,23 +7,40 @@ analysis; the checks stay pure. DSNs are never printed: errors carry
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import psycopg
 
 from deployrisk.connectors.code import CodeOptions, link_code_to_db, snapshot_code
 from deployrisk.connectors.config import new_run_key, snapshot_config
+from deployrisk.connectors.coverage import (
+    Coverage,
+    CoverageError,
+    changed_lines,
+    db_test_references,
+    is_test_file,
+    read_db_tests,
+    read_lcov,
+)
 from deployrisk.connectors.git import GitRepo
 from deployrisk.connectors.postgres import PgConnection, connect_readonly, redact_dsn
 from deployrisk.connectors.postgres_catalog import CatalogOptions, snapshot_database
 from deployrisk.connectors.shadow import ShadowConfig, ShadowError, build_shadow
 from deployrisk.connectors.sql_patch import Patch, read_patch
-from deployrisk.engine.checks.inputs import CodeRelease, ConfigRelease, DbRelease, Release
+from deployrisk.connectors.typescript import is_source_file
+from deployrisk.engine.checks.inputs import (
+    CodeRelease,
+    ConfigRelease,
+    DbRelease,
+    Release,
+    TestEvidence,
+)
 from deployrisk.engine.jsonutil import JsonValue, loads
-from deployrisk.engine.model import Snapshot
+from deployrisk.engine.model import ObjectKind, Snapshot
 from deployrisk.project import Environment, Project
 
 
@@ -36,6 +53,7 @@ class Request:
     release_ref: str | None = None
     sql_patch: Path | None = None
     use_baseline: bool = True
+    coverage: tuple[Path, ...] = ()  # lcov files; replaces the project's tests.coverage
 
 
 def build_release(project: Project, request: Request) -> tuple[Release, dict[str, JsonValue]]:
@@ -56,6 +74,7 @@ def build_release(project: Project, request: Request) -> tuple[Release, dict[str
         name, db, code, config=config,
         release_links=link_code_to_db(code.release, db.release) if code and db else None,
         test_links=link_code_to_db(code.test, db.test) if code and db else None,
+        tests=_test_evidence(project, request, code, db, info),
     )  # fmt: skip
     return release, info
 
@@ -193,3 +212,108 @@ def _config_release(project: Project) -> ConfigRelease | None:
             raise RunError(f"cannot read the {env} config {path.name}: {exc}") from exc
 
     return ConfigRelease(test=snap(test, "test"), prod=snap(prod, "prod"))
+
+
+# --- tests (B2) ----------------------------------------------------------------------------
+def _test_evidence(
+    project: Project,
+    request: Request,
+    code: CodeRelease | None,
+    db: DbRelease | None,
+    info: dict[str, JsonValue],
+) -> TestEvidence | None:
+    coverage = _coverage(project, request) if code is not None else None
+    db_tests: dict[str, str] | None = None
+    if db is not None and project.db_tests:
+        db_tests = _db_tests(project, request.release_ref)
+    if coverage is None and db_tests is None:
+        return None
+    info["tests"] = {
+        "coverage_files": len(coverage.files) if coverage is not None else None,
+        "db_test_files": len(db_tests) if db_tests is not None else None,
+    }
+    changed, sources = _changed_lines(project, code) if coverage is not None and code else ({}, {})
+    return TestEvidence(
+        changed_lines=changed,
+        sources=sources,
+        coverage=coverage,
+        db_tests=db_test_references(db_tests, db.release) if db and db_tests is not None
+        else None,
+        db_test_files=tuple(sorted(db_tests or ())),
+    )  # fmt: skip
+
+
+def _coverage(project: Project, request: Request) -> Coverage | None:
+    if request.coverage:
+        paths = list(request.coverage)
+    elif project.coverage:
+        paths = sorted({p for pattern in project.coverage for p in project.root.glob(pattern)})
+        if not paths:
+            raise RunError("tests.coverage matches no file: did the tests run with coverage?")
+    else:
+        return None
+    try:
+        return read_lcov(paths)
+    except CoverageError as exc:
+        raise RunError(str(exc)) from exc
+
+
+def _changed_lines(
+    project: Project, code: CodeRelease
+) -> tuple[dict[str, frozenset[int]], dict[str, str]]:
+    """Source lines the release adds or changes compared with prod, and the files' text."""
+    if project.repo is None:
+        return {}, {}
+    wanted = {
+        key.name: (code.prod.get(key), version)
+        for key in code.release_set
+        if key.kind is ObjectKind.FILE and (version := code.release.get(key)) is not None
+        and is_source_file(key.name) and not is_test_file(key.name)
+    }  # fmt: skip
+    blobs = [_blob(v) for pair in wanted.values() for v in pair if v is not None]
+    try:
+        contents = GitRepo(project.repo).read_blobs(b for b in blobs if b)
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise RunError(f"git: {exc}") from exc
+
+    def text(blob: str | None) -> str | None:
+        data = contents.get(blob) if blob else None
+        return data.decode("utf-8", errors="replace") if data is not None else None
+
+    changed: dict[str, frozenset[int]] = {}
+    sources: dict[str, str] = {}
+    for path, (old, new) in wanted.items():
+        new_text = text(_blob(new))
+        if new_text is not None:
+            changed[path] = changed_lines(text(_blob(old)) if old else None, new_text)
+            sources[path] = new_text
+    return changed, sources
+
+
+def _blob(version: object) -> str | None:
+    metadata = getattr(version, "metadata", None)
+    blob = metadata.get("blob") if isinstance(metadata, Mapping) else None
+    return blob if isinstance(blob, str) else None
+
+
+def _db_tests(project: Project, release_ref: str | None) -> dict[str, str]:
+    """pgTAP files at the release ref (what ships), or in the working tree for a DB-only run."""
+
+    def wanted(path: str) -> bool:
+        return any(fnmatchcase(path, pattern) for pattern in project.db_tests)
+
+    if release_ref is not None and project.repo is not None:
+        try:
+            repo = GitRepo(project.repo)
+            tree = {p: e for p, e in repo.tree(release_ref).items() if wanted(p)}
+            blobs = repo.read_blobs(e.blob for e in tree.values())
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise RunError(f"git: {exc}") from exc
+        return {p: blobs[e.blob].decode("utf-8", errors="replace") for p, e in tree.items()
+                if e.blob in blobs}  # fmt: skip
+    base = project.repo or project.root
+    files = [p for p in base.rglob("*.sql") if wanted(p.relative_to(base).as_posix())]
+    try:
+        return read_db_tests(files, base)
+    except CoverageError as exc:
+        raise RunError(str(exc)) from exc

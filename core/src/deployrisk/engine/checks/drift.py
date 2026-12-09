@@ -12,6 +12,10 @@ classified by how it relates to the release in the combined graph:
 - UNRELATED_DRIFT    not connected.
 
 CONFIG_DRIFT: a config key read by release code differs between test and prod.
+
+Test files (``*.test.ts``, ``__tests__/``…) are not drift: they don't ship, so a
+test file that differs between test and the release can't change prod behavior.
+Whether the change is tested is Test Impact's question.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from typing import Final
 
+from deployrisk.connectors.coverage import is_test_file
 from deployrisk.connectors.git import Commit, touched_files
 from deployrisk.engine.checks.inputs import CodeRelease, ConfigRelease, DbRelease, Release
 from deployrisk.engine.checks.patch_verification import version_diff
@@ -105,7 +110,8 @@ def _code_drift(
     code: CodeRelease, graph: Graph, targets: frozenset[ObjectKey], already: set[ObjectKey],
     max_hops: int,
 ) -> Iterator[Finding]:  # fmt: skip
-    drift = _drift_keys(SnapshotDiff.between(code.test, code.release, kinds={K.FILE}), already)
+    diff = SnapshotDiff.between(code.test, code.release, kinds={K.FILE})
+    drift = [k for k in _drift_keys(diff, already) if not is_test_file(k.name)]
     test_side = touched_files(code.test_only_commits)
     prod_side = touched_files(code.prod_not_on_test)
     for key in drift:

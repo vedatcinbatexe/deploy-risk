@@ -245,6 +245,7 @@ class Report:
     score: int | None = None
     level: Severity | None = None
     suppressed: tuple[Suppressed, ...] = ()
+    test_impact: Mapping[str, JsonValue] | None = None  # tested objects per module (B2)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "findings", tuple(sorted(self.findings, key=Finding.sort_key)))
@@ -273,6 +274,7 @@ class Report:
             "level": self.level.name if self.level is not None else None,
             "findings": [f.to_json() for f in self.findings],
             "suppressed": [s.to_json() for s in self.suppressed],
+            **({"test_impact": dict(self.test_impact)} if self.test_impact is not None else {}),
         }
 
     @classmethod
@@ -295,4 +297,5 @@ class Report:
                 Suppressed.from_json(as_obj(s))
                 for s in (get_list(data, "suppressed") if "suppressed" in data else [])
             ),
+            test_impact=get_obj(data, "test_impact") if "test_impact" in data else None,
         )

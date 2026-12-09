@@ -39,6 +39,7 @@ On your own project, write a `deployrisk.yml` (see [demo/deployrisk.yml](demo/de
 ```bash
 deployrisk analyze --release-ref release/142 --sql-patch patches/release-142 --fail-on high
 deployrisk analyze ... --format json --out report.json    # or md (default), junit
+deployrisk analyze ... --coverage coverage/lcov.info      # Test Impact: what the tests ran
 deployrisk snapshot --env prod --out prod-baseline.json   # after a deployment: the next baseline
 ```
 
@@ -52,6 +53,7 @@ The repository is also a GitHub Action. It analyzes the PR head (and the SQL pat
 - uses: vedatcinbatexe/deploy-risk@main
   with:
     patch-root: db/patches
+    coverage: coverage/lcov.info   # from your `vitest run --coverage` step
     fail-on: blocker
     warn-on: high
 ```

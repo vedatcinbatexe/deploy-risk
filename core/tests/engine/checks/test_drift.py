@@ -145,6 +145,14 @@ def test_code_drift_config_drift_and_cross_layer_paths() -> None:
     assert (route.code, route.path) == (C.PROD_ONLY_CHANGE, (ROUTE, proc))
 
 
+def test_test_files_are_not_drift() -> None:
+    spec = file("src/points.test.ts")
+    test = snap(Layer.CODE, {POINTS: "1", spec: "test of a WIP feature"})
+    release = snap(Layer.CODE, {POINTS: "2"})
+    code = CodeRelease(test, release, release)
+    assert found(check_drift(Release("r", code=code))) == {(C.UNRELATED_DRIFT, "points.ts")}
+
+
 def test_config_needs_code() -> None:
     config = ConfigRelease(snap(Layer.CONFIG, {DAYS: "1"}), snap(Layer.CONFIG, {DAYS: "2"}))
     assert check_drift(Release("r", config=config)) == []

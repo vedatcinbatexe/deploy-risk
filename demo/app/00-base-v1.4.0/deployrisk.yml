@@ -30,3 +30,18 @@ shadow_db:
 
 drift:
   max_hops: 2
+
+# Test Impact (B2): pgTAP files in the release, and how changes are grouped in the report.
+tests:
+  coverage: [coverage/lcov.info]  # written by `vitest run --coverage`
+  db: [db/tests/*.sql]
+modules:
+  - name: campaigns
+    paths: [src/lib/campaigns.ts, src/lib/campaign-cap.ts, src/components, src/app/api/campaigns]
+  - name: points
+    paths: [src/lib/points.ts, src/lib/tier.ts, src/app/api/points, src/app/api/transactions]
+  - name: reports
+    paths: [src/lib/reports.ts, src/app/reports]
+    schemas: [reporting]
+  - name: database
+    schemas: [loyalty, public]

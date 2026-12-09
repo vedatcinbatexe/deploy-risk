@@ -175,12 +175,15 @@ A small **Next.js (App Router, TypeScript)** app, `loyalty-web`, on top of the s
 - ✅ `examples/github/deployrisk.yml`; CI runs the action itself on the demo: flawed → `fail BLOCKER 100`, good → `warn HIGH 50`.
 - ✅ The "done when" PR: the demo app is published as [vedatcinbatexe/loyalty-web](https://github.com/vedatcinbatexe/loyalty-web) (built by `demo/make_app_repo.sh`; its workflow starts the simulated databases from this repo). [PR #1](https://github.com/vedatcinbatexe/loyalty-web/pull/1) (flawed) gets a failing check, the BLOCKER 100/100 comment with 22 findings and 17 annotations; [PR #3](https://github.com/vedatcinbatexe/loyalty-web/pull/3) (good) passes with a HIGH 50/100 warning. Demo PRs must never be merged: `env/prod` has to stay the pre-release prod.
 
-### B2. Test Impact ⬜
-- Module mapping rules in `deployrisk.yml` (path prefix, Next.js route, or SQL schema → module).
-- Ingest **lcov** (Jest/Vitest) for TS/JS, **pgTAP** results for DB code, and Cobertura/JaCoCo for other languages.
-- `UNTESTED_CHANGE` findings; a "tested objects %" section in the report.
+### B2. Test Impact ✅
+- ✅ `connectors/coverage.py`: lcov parsing (merged across reports, paths matched to repo paths by suffix), changed lines (R vs P), and pgTAP files read statically with the function-body reference extractor.
+- ✅ `engine/checks/test_impact.py`: `UNTESTED_CHANGE` MEDIUM (nothing ran, not in the report, or no DB test references the object) or LOW (partially run). Continuation lines of a multi-line statement take that statement's hits.
+- ✅ `deployrisk.yml`: `tests.coverage`, `tests.db`, `modules` (path prefixes, DB schemas). `--coverage` on `analyze` and `github`, `coverage` input on the action.
+- ✅ Report: a "Test coverage of the change" section (share of changed objects tested, counts per module); `test_impact` in the JSON report.
+- ✅ Test files are no longer drift, and pgTAP files aren't mistaken for SQL patches.
+- ⬜ Next.js route rules for modules, and Cobertura/JaCoCo for other languages: with those connectors.
 
-**Done when:** the demo app has Vitest coverage and some pgTAP tests, and the untested changed files and functions are flagged.
+**Done when:** ✅ the demo app has a Vitest suite and pgTAP tests (`demo/make_coverage.sh` runs the real suite at each release ref). Flagged: good → the expiring-points route, `CampaignBadge.tsx`, `loyalty.points_expiring` (HIGH 65/100, 13 findings, 67% of changes tested); flawed → the route, the reverted transactions route, `public.points_expiring`, `purge_expired_points` (BLOCKER 100/100, 26 findings, 43%). See demo/EXPECTED.md G11–G13, F20–F23.
 
 ### B3. App store (Postgres) ⬜
 - An SQLAlchemy + Alembic schema from ARCHITECTURE §8: project, environment, run, snapshot, snapshot_object, snapshot_edge, finding, report, approval, deployment_outcome.

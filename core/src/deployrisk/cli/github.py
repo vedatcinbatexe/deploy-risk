@@ -47,6 +47,10 @@ def github(
         "deployrisk-report"
     ),
     baseline: Annotated[bool, typer.Option(help="Use the prod baseline, if configured.")] = True,
+    coverage: Annotated[
+        list[Path] | None,
+        typer.Option(help="lcov file (repeatable). Default: tests.coverage in deployrisk.yml."),
+    ] = None,
 ) -> None:
     """Analyze a pull request in GitHub Actions: report, PR comment, annotations, outputs."""
     env = gh.environ()
@@ -54,7 +58,8 @@ def github(
     pr = gh.pull_request(env)
     ref = release_ref or (pr.head_sha if pr else "HEAD")
     patch = sql_patch.resolve() if sql_patch else _changed_patch(project, pr, patch_root or [])
-    report = analyze_loaded(project, Request(ref, patch, baseline))
+    cov = tuple(p.resolve() for p in coverage or ())
+    report = analyze_loaded(project, Request(ref, patch, baseline, coverage=cov))
 
     fail_level, warn_level = fail_on.severity, warn_on.severity
     level = report.level or Severity.LOW
@@ -90,7 +95,8 @@ def _changed_patch(project: Project, pr: gh.PullRequest | None, roots: list[str]
     if pr is None or not roots or project.repo is None:
         return None
     try:
-        found = gh.find_patch(GitRepo(project.repo), pr.base_sha, pr.head_sha, roots)
+        found = gh.find_patch(GitRepo(project.repo), pr.base_sha, pr.head_sha, roots,
+                              exclude=project.db_tests)  # fmt: skip
     except (GitError, gh.GitHubError) as exc:
         raise fail(str(exc)) from exc
     if found is None:

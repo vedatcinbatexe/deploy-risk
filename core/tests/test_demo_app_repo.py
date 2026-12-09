@@ -54,6 +54,11 @@ def test_good_release_changes_vs_prod(repo: Path) -> None:
         "A src/lib/campaign-cap.ts",
         "M src/lib/campaigns.ts",
         "M src/lib/points.ts",
+        # the release's tests (Test Impact evidence)
+        "A db/tests/campaign_bonus.sql",
+        "A src/lib/campaign-cap.test.ts",
+        "A src/lib/campaigns.test.ts",
+        "A src/lib/points.test.ts",
     }
 
 
@@ -73,6 +78,8 @@ def test_flawed_release_changes_vs_prod(repo: Path) -> None:
         "A src/app/api/points/expiring/route.ts",
         "M src/app/api/transactions/route.ts",  # hotfix reverted
         "M src/lib/points.ts",
+        "A db/tests/campaign_bonus.sql",
+        "A src/lib/points.test.ts",  # passes only because it mocks the missing campaign-cap
     }
 
 
@@ -82,6 +89,8 @@ def test_flawed_release_vs_test(repo: Path) -> None:
         "M src/app/reports/page.tsx",
         "M src/components/CampaignBadge.tsx",
         "D src/lib/campaign-cap.ts",
+        "D src/lib/campaign-cap.test.ts",
+        "D src/lib/campaigns.test.ts",
         "M src/lib/campaigns.ts",
         "M src/lib/reports.ts",
         "M src/lib/tier.ts",

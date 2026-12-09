@@ -10,12 +10,13 @@ baseline (optional, DB only).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Final
 
 from deployrisk.connectors.code import CodeDbLinks
+from deployrisk.connectors.coverage import Coverage
 from deployrisk.connectors.git import Commit, unmatched
 from deployrisk.connectors.shadow import AppliedStatement
 from deployrisk.engine.findings import SourceLocation
@@ -117,6 +118,21 @@ class ConfigRelease:
 
 
 @dataclass(frozen=True)
+class TestEvidence:
+    """What the tests exercised (roadmap B2). Each side is None when it wasn't provided,
+    so an absent report never turns into "nothing is tested"."""
+
+    __test__ = False  # not a pytest test class
+
+    # repo path → lines the release added or changed compared with prod (source files only)
+    changed_lines: Mapping[str, frozenset[int]] = field(default_factory=dict)
+    coverage: Coverage | None = None
+    db_tests: Mapping[ObjectKey, tuple[str, ...]] | None = None  # object → test files
+    db_test_files: tuple[str, ...] = ()
+    sources: Mapping[str, str] = field(default_factory=dict)  # changed files at the release ref
+
+
+@dataclass(frozen=True)
 class Release:
     """One analysis: either layer may be absent (code-only or DB-only release)."""
 
@@ -127,6 +143,7 @@ class Release:
     # code → DB links (connectors.code.link_code_to_db): R code with the shadow, T code with T
     release_links: CodeDbLinks | None = None
     test_links: CodeDbLinks | None = None
+    tests: TestEvidence | None = None
 
 
 # ---------------------------------------------------------------------------------------

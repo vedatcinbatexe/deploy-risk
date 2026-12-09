@@ -4,6 +4,9 @@
 of the file (libpq also reads ``~/.pgpass``). Relative paths are relative to the
 file. Ignore rules need a reason: a suppressed finding stays in the report, with
 that reason, so the decision is auditable.
+
+``tests.coverage`` are lcov files (globs, relative to this file: CI writes them);
+``tests.db`` are pgTAP files (globs over repo paths, read at the release ref).
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from pathlib import Path, PurePosixPath
 import yaml
 
 from deployrisk.engine.analysis import IgnoreRule
+from deployrisk.engine.checks.test_impact import Module
 from deployrisk.engine.findings import FindingCode, Severity
 
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
@@ -57,6 +61,9 @@ class Project:
     max_hops: int = 2
     ignore: tuple[IgnoreRule, ...] = ()
     severity: Mapping[FindingCode, Severity] = field(default_factory=dict)
+    coverage: tuple[str, ...] = ()  # lcov globs, relative to root
+    db_tests: tuple[str, ...] = ()  # pgTAP globs over repo paths
+    modules: tuple[Module, ...] = ()
 
 
 def expand(value: str, env: Mapping[str, str]) -> str:
@@ -91,6 +98,7 @@ def parse_project(data: Mapping[str, object], root: Path, env: Mapping[str, str]
     environments = _mapping(data, "environments")
     code = _mapping(data, "code")
     shadow = data.get("shadow_db")
+    tests = _mapping(data, "tests")
     return Project(
         name=reader.text(data, "project") or root.name,
         root=root,
@@ -104,6 +112,9 @@ def parse_project(data: Mapping[str, object], root: Path, env: Mapping[str, str]
         max_hops=_int(_mapping(data, "drift"), "max_hops", 2),
         ignore=tuple(_ignore_rule(item) for item in _list(data, "ignore")),
         severity=_severity_overrides(_mapping(data, "severity")),
+        coverage=tuple(expand(p, env) for p in _strings(tests, "coverage")),
+        db_tests=tuple(_repo_glob(expand(p, env)) for p in _strings(tests, "db")),
+        modules=tuple(_module(item) for item in _list(data, "modules")),
     )
 
 
@@ -156,12 +167,29 @@ class _Reader:
         )
 
 
-def _repo_path(value: str) -> str:
+def _repo_path(value: str, what: str = "code.root") -> str:
     """A directory inside the repo, as git names it: "." and "./app/" → "" and "app"."""
     parts = [p for p in PurePosixPath(value).parts if p not in (".", "/")]
     if ".." in parts:
-        raise ProjectError(f"code.root must stay inside the repo: {value!r}")
+        raise ProjectError(f"{what} must stay inside the repo: {value!r}")
     return "/".join(parts)
+
+
+def _repo_glob(value: str) -> str:
+    parts = [p for p in PurePosixPath(value).parts if p not in (".", "/")]
+    if ".." in parts or not parts:
+        raise ProjectError(f"tests.db must be a glob inside the repo: {value!r}")
+    return "/".join(parts)
+
+
+def _module(item: object) -> Module:
+    if not isinstance(item, dict) or not item.get("name"):
+        raise ProjectError("each module must be a mapping with a name")
+    paths = tuple(_repo_path(p, "module paths") for p in _strings(item, "paths"))
+    schemas = _strings(item, "schemas")
+    if not paths and not schemas:
+        raise ProjectError(f"module {item['name']!r} needs paths or schemas")
+    return Module(str(item["name"]), paths, schemas)
 
 
 def _mapping(data: Mapping[str, object], key: str) -> Mapping[str, object]:

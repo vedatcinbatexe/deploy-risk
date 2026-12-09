@@ -159,6 +159,9 @@ def test_find_patch(repo: Path) -> None:
     assert gh.find_patch(r, base, head, ["db/patches/", "other"]) == "db/patches/r142"
     assert gh.find_patch(r, base, head, ["sql"]) is None
     assert gh.find_patch(r, base, head, []) is None
+    tests = commit(repo, {"db/tests/calc.sql": "select plan(1);"}, "a pgTAP test")
+    assert gh.find_patch(r, head, tests, ["db"], exclude=["db/tests/*.sql"]) is None
+    assert gh.find_patch(r, head, tests, ["db"]) == "db/tests"  # what it'd be without exclude
     both = commit(repo, {"db/patches/r141/02.sql": "z", "db/patches/hotfix.sql": "w"}, "more")
     with pytest.raises(gh.GitHubError, match="several SQL patches"):
         gh.find_patch(r, base, both, ["db/patches"])

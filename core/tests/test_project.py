@@ -34,6 +34,10 @@ def test_demo_project() -> None:
     assert project.shadow.pg_dump == ("pg_dump",)
     assert project.shadow.dump_source is None
     assert project.max_hops == 2
+    assert project.coverage == ()  # `make demo` passes --coverage per scenario
+    assert project.db_tests == ("db/tests/*.sql",)
+    assert [m.name for m in project.modules] == ["campaigns", "points", "reports", "database"]
+    assert project.modules[2].schemas == ("reporting",)
 
 
 def parse(data: dict[str, object], env: dict[str, str] | None = None):  # type: ignore[no-untyped-def]
@@ -50,6 +54,8 @@ def test_options() -> None:
         "ignore": [{"code": "unrelated_drift", "subject": "reporting.*", "reason": "owned by BI"}],
         "severity": {"DATA_CHANGE": "low"},
         "drift": {"max_hops": 3},
+        "tests": {"coverage": ["${COV:-coverage}/lcov.info"], "db": ["./db/tests/**/*.sql"]},
+        "modules": [{"name": "web", "paths": ["./apps/web/"]}, {"name": "db", "schemas": ["s"]}],
     })  # fmt: skip
     assert project.name == "proj"
     assert project.code_root == "apps/web"
@@ -66,6 +72,11 @@ def test_options() -> None:
     )
     assert project.severity == {FindingCode.DATA_CHANGE: Severity.LOW}
     assert project.max_hops == 3
+    assert project.coverage == ("coverage/lcov.info",)
+    assert project.db_tests == ("db/tests/**/*.sql",)
+    assert [(m.name, m.paths, m.schemas) for m in project.modules] == [
+        ("web", ("apps/web",), ()), ("db", (), ("s",))
+    ]  # fmt: skip
     assert parse({"shadow_db": "postgresql://x"}).shadow.dsn == "postgresql://x"  # type: ignore[union-attr]
 
 
@@ -85,6 +96,13 @@ def test_options() -> None:
         ({"shadow_db": {"pg_dump": "x"}}, "dsn is required"),
         ({"drift": {"max_hops": -1}}, "non-negative"),
         ({"project": ["x"]}, "must be a string"),
+        ({"tests": {"db": ["../other/*.sql"]}}, "tests.db must be a glob inside the repo"),
+        ({"tests": {"db": ["."]}}, "tests.db must be a glob inside the repo"),
+        ({"tests": ["x"]}, "tests must be a mapping"),
+        ({"modules": [{"paths": ["src"]}]}, "must be a mapping with a name"),
+        ({"modules": ["web"]}, "must be a mapping with a name"),
+        ({"modules": [{"name": "web"}]}, "needs paths or schemas"),
+        ({"modules": [{"name": "web", "paths": ["../x"]}]}, "module paths must stay inside"),
     ],
 )
 def test_errors(data: dict[str, object], message: str) -> None:

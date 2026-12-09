@@ -151,10 +151,17 @@ Every repository, whatever its language, gets the file- and commit-level checks:
 | `CONFIG_DRIFT` | MEDIUM | a config key read by release code has different values in test and prod (value hashes only) |
 | `UNRELATED_DRIFT` | INFO | drift not connected to the release |
 
-### 4.4 Test Impact (Phase B)
-- Map changed objects to modules (path prefix, Next.js route, or SQL schema rules).
-- Ingest coverage: lcov (Jest/Vitest), JaCoCo, Cobertura, pgTAP.
-- `UNTESTED_CHANGE`: changed lines or objects with no coverage.
+### 4.4 Test Impact: did a test exercise the change? (Phase B)
+Evidence, all optional (nothing is assessed for a side whose evidence wasn't given):
+- **Code:** lcov line hits (Vitest, Jest, c8, istanbul) from the test run of the release. The lines the release adds or changes (R vs P, from the git blobs) are checked against them. Coverage tools record a multi-line statement on its first line, so an unrecorded changed line takes the hits of the nearest recorded line above it in the same paragraph; a changed line with none (a type, a comment) isn't executable. Report paths (absolute CI paths, or relative to the app) are matched to repo paths by suffix.
+- **DB:** pgTAP files at the release ref. They are read statically with the function-body reference extractor: a test that calls or selects from an object covers it. Functions, procedures and views the patch changes are assessed.
+- Test files (`*.test.*`, `*.spec.*`, `__tests__/`, `__mocks__/`) are not assessed, and are not drift (§4.3): they don't ship.
+
+| Finding | Severity | When |
+|---|---|---|
+| `UNTESTED_CHANGE` | MEDIUM | none of a changed file's changed executable lines ran; a changed file isn't in the coverage report (no test loaded it); a changed DB routine or view is referenced by no DB test. Lowered to LOW when only some of a file's changed executable lines ran. |
+
+The report adds a "Test coverage of the change" section: the share of changed objects a test exercised, and tested / partially / untested counts per **module** (`modules` in `deployrisk.yml`: repo path prefixes and DB schemas; the first match wins). JaCoCo and Cobertura (other languages) come with their connectors.
 
 ### 4.5 Rule-based risk level (MVP)
 Each finding has a severity (`BLOCKER`, `HIGH`, `MEDIUM`, `LOW`, `INFO`). The report's overall level comes from weighted rules that are fully explainable. A 0–100 number is derived from the same rules so the UI and API shape stays the same when the ML model replaces it later.
@@ -247,6 +254,14 @@ ignore:                                   # suppressed findings stay in the repo
     reason: reporting schema is owned by the BI team
 severity:                                 # per-code overrides
   DATA_CHANGE: low
+tests:                                    # Test Impact evidence (§4.4)
+  coverage: [coverage/lcov.info]          # lcov globs, relative to this file (or --coverage)
+  db: [db/tests/*.sql]                    # pgTAP globs over repo paths, read at the release ref
+modules:                                  # how the report groups changed objects
+  - name: points
+    paths: [src/lib/points.ts, src/app/api/points]
+  - name: database
+    schemas: [loyalty]
 ```
 ```
 deployrisk analyze --release-ref release/142 --sql-patch patches/release-142/ --fail-on high
@@ -364,4 +379,5 @@ deployrisk/
 | 2026-12-09 | The catalog always reads every non-system schema; `database.schemas` only tells which SQL strings in code are DB references. A patch can put objects in the wrong schema (`public.points_expiring`), and reading only the configured schemas would hide that. |
 | 2026-12-09 | The risk level is the highest severity; the 0–100 score is the sum of per-finding points held inside that level's band. The score never contradicts the level, and every point is traceable to a finding. Ignored findings stay in the report with their reason but don't count. |
 | 2026-12-09 | The drift graph is the union of T's and R's edges (code, DB, config) plus the code → DB links of both sides: a dependency that exists on either side can carry the risk. Objects already reported by Patch Verification, and the objects on those findings' paths, aren't drift again. |
+| 2026-12-09 | Test Impact reads pgTAP tests statically (which objects they reference) instead of running them: no test database or pg_prove is needed, and the answer is about the tests that ship with the release. Coverage reports are produced by the customer's own test run and passed in; a configured report that's missing is an error, never "nothing is tested". Test files are excluded from drift and from SQL patch auto-detection. |
 | 2026-12-09 | In the shadow, `BEGIN`/`COMMIT` and psql meta-commands in a patch are skipped (DeployRisk owns the transaction), and `CREATE/DROP INDEX CONCURRENTLY` is applied without `CONCURRENTLY` (same result on an empty shadow); both are recorded on the statement. |

@@ -1,6 +1,6 @@
 # Demo: expected findings
 
-This file is the **acceptance test** for Phase A. Running DeployRisk on each demo scenario must produce exactly these findings: nothing missing, and nothing extra.
+This file is the **acceptance test** for Phase A and for Test Impact (B2). Running DeployRisk on each demo scenario (`make demo`) must produce exactly these findings: nothing missing, and nothing extra.
 Finding codes and rules are defined in [ARCHITECTURE.md §4](../ARCHITECTURE.md).
 
 ## The story
@@ -29,6 +29,20 @@ Meanwhile:
 | **flawed** | `release/142-flawed`: cut from the old `v1.4.0` tag, only the second commit cherry-picked, then edited after QA | `patches/flawed/` | **BLOCKER** |
 
 Build everything with `make up seed`. That loads the databases and builds the git repo into `demo/.generated/loyalty-web`.
+
+### Tests (evidence for Test Impact)
+
+The app has a Vitest suite and pgTAP tests. `make demo` passes each scenario's coverage, `demo/coverage/<scenario>.lcov`, written by `demo/make_coverage.sh` from a real `vitest run --coverage` at the release ref (re-run it after changing the demo app).
+
+| Where | Test | Exercises |
+|---|---|---|
+| v1.4.0 | `src/lib/tier.test.ts` | `src/lib/tier.ts` |
+| v1.4.0 | `db/tests/calc_points.sql` (pgTAP) | `loyalty.calc_points` |
+| RELEASE-142 (cap UI) | `src/lib/campaign-cap.test.ts`, `src/lib/campaigns.test.ts` | `campaign-cap.ts`, `campaigns.ts` |
+| RELEASE-142 (points) | `src/lib/points.test.ts` | `points.ts` (mocks `campaign-cap`, so it passes even where that file is missing) |
+| RELEASE-142 (points) | `db/tests/campaign_bonus.sql` (pgTAP) | `loyalty.campaign_bonus`, `loyalty.v_active_campaigns` |
+
+Nothing tests the expiring-points API route, `CampaignBadge.tsx`, `points_expiring` or `purge_expired_points`. Test files never count as drift: they don't ship.
 
 ## What RELEASE-142 contains
 
@@ -65,13 +79,20 @@ The SQL patch is semantically identical to what's on test, but written in a diff
 | G8 | code | `UNRELATED_DRIFT` | INFO | `src/app/reports/page.tsx` | test-only commit `RPT-310 (WIP)` |
 | G9 | config | `CONFIG_DRIFT` | MEDIUM | `POINTS_EXPIRY_DAYS` | read by `src/app/api/points/expiring/route.ts`; test ≠ prod (values not shown) |
 | G10 | code | `DEPENDENCY_CHANGE` | MEDIUM | `npm:date-fns` | added, `4.1.0` |
+| G11 | code | `UNTESTED_CHANGE` | MEDIUM | `src/app/api/points/expiring/route.ts` | 7 of 7 changed executable lines never ran |
+| G12 | code | `UNTESTED_CHANGE` | MEDIUM | `src/components/CampaignBadge.tsx` | 3 of 3 changed executable lines never ran |
+| G13 | db | `UNTESTED_CHANGE` | MEDIUM | `loyalty.points_expiring(timestamptz)` | no pgTAP test references it |
+
+Risk **HIGH, 65/100**, 13 findings. Test coverage of the change: **67%** (campaigns 2/3, points 1/2, database 3/4).
 
 Must **not** be reported:
 - `PATCH_OBJECT_DIFFERS` for `loyalty.campaign_bonus` (its differences are only comments, case and indentation);
 - `UNTESTED_CODE` for the cherry-picked commits (their patch-ids match the commits on test);
 - `UNRELATED_DRIFT` for `reports.ts` caused by sharing `src/lib/db.ts` with release files (paths must keep one direction);
 - `CONFIG_DRIFT` for `DATABASE_URL` (`env_specific`);
-- anything for `CAMPAIGN_CAP_ENABLED` (identical in test and prod).
+- anything for `CAMPAIGN_CAP_ENABLED` (identical in test and prod);
+- `UNTESTED_CHANGE` for `campaigns.ts` (its changed lines are inside the SQL template of a statement that ran) or for the type-only change in its `Campaign` interface;
+- drift for test files.
 
 ---
 
@@ -99,12 +120,19 @@ Must **not** be reported:
 | F17 | code | `UNRELATED_DRIFT` | INFO | `src/lib/reports.ts` | as G7 |
 | F18 | code | `UNRELATED_DRIFT` | INFO | `src/app/reports/page.tsx` | as G8 |
 | F19 | db | | | | G1, G2 and G3, as in `good` |
+| F20 | code | `UNTESTED_CHANGE` | MEDIUM | `src/app/api/points/expiring/route.ts` | 8 of 8 changed executable lines never ran |
+| F21 | code | `UNTESTED_CHANGE` | MEDIUM | `src/app/api/transactions/route.ts` | the 2 lines that differ from prod (the reverted hotfix) never ran |
+| F22 | db | `UNTESTED_CHANGE` | MEDIUM | `public.points_expiring(timestamptz)` | no pgTAP test references it |
+| F23 | db | `UNTESTED_CHANGE` | MEDIUM | `loyalty.purge_expired_points(timestamptz)` | no pgTAP test references it |
+
+Risk **BLOCKER, 100/100**, 26 findings. Test coverage of the change: **43%** (points 1/3, database 2/4).
 
 Must **not** be reported:
 - anything for `01_campaign_cap_column.sql` (the column and constraint are correct);
 - `UNTESTED_CODE` for the cherry-picked "cap in points preview" commit (its patch-id matches the commit on test);
 - `CONFIG_MISSING` for `CAMPAIGN_CAP_ENABLED` (it's defined in prod; and `campaign-cap.ts` isn't in this release anyway);
-- `PROD_ONLY_CHANGE` for `src/app/api/transactions/route.ts` (in this release it's `PROD_CHANGE_REVERTED`, F9).
+- `PROD_ONLY_CHANGE` for `src/app/api/transactions/route.ts` (in this release it's `PROD_CHANGE_REVERTED`, F9);
+- drift for `campaigns.test.ts` and `campaign-cap.test.ts`, which are on test but not in this release (test files don't ship).
 
 ---
 
@@ -114,4 +142,4 @@ Must **not** be reported:
   - **good:** all statements succeed. The differences are only `campaign_bonus` (formatting and comments in the body) and the G1–G3 drift objects.
   - **flawed:** `03_views.sql` fails with `column c.bonus_cap does not exist`. The differences are `calc_points`, `campaign_bonus` (missing), `points_expiring` (in `public` instead of `loyalty`), `purge_expired_points` (extra), `v_active_campaigns`, plus the drift objects.
 - **Code:** `git diff --name-status` between the branches gives exactly the files above. `git log --cherry-pick --right-only env/test...release/142-flawed` lists only the "grace period" commit. `release/142-flawed..env/prod` lists only the INC-5521 hotfix.
-- These facts are guarded by `core/tests/integration/test_demo_dataset.py` and `core/tests/test_demo_app_repo.py`.
+- These facts are guarded by `core/tests/integration/test_demo_dataset.py` and `core/tests/test_demo_app_repo.py`; the findings above by `core/tests/integration/test_e2e_demo.py`.

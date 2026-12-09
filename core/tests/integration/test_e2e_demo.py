@@ -36,6 +36,9 @@ EXPECTED = {
     "good": DRIFT | {
         ("DATA_CHANGE", "INFO", "loyalty.campaign"),  # G4
         ("PROD_ONLY_CHANGE", "MEDIUM", TRANSACTIONS),  # G6
+        ("UNTESTED_CHANGE", "MEDIUM", EXPIRING),  # G11
+        ("UNTESTED_CHANGE", "MEDIUM", "src/components/CampaignBadge.tsx"),
+        ("UNTESTED_CHANGE", "MEDIUM", "loyalty.points_expiring(timestamp with time zone)"),
     },
     "flawed": DRIFT | {
         ("PATCH_OBJECT_DIFFERS", "HIGH", CALC),  # F1
@@ -52,6 +55,10 @@ EXPECTED = {
         ("CONFIG_MISSING", "BLOCKER", "POINTS_EXPIRY_GRACE_DAYS"),  # F11
         ("INTERSECTING_DRIFT", "HIGH", "src/lib/campaigns.ts"),  # F14
         ("INTERSECTING_DRIFT", "HIGH", "src/components/CampaignBadge.tsx"),  # F15
+        ("UNTESTED_CHANGE", "MEDIUM", EXPIRING),  # F20
+        ("UNTESTED_CHANGE", "MEDIUM", TRANSACTIONS),
+        ("UNTESTED_CHANGE", "MEDIUM", "public.points_expiring(timestamp with time zone)"),
+        ("UNTESTED_CHANGE", "MEDIUM", "loyalty.purge_expired_points(timestamp with time zone)"),
     },
 }  # fmt: skip
 RELEASES = {"good": "release/142", "flawed": "release/142-flawed"}
@@ -64,6 +71,7 @@ def project(
 ) -> Path:  # fmt: skip
     """deployrisk.yml for the demo, pointing at the docker-compose databases."""
     env = {"config": None}
+    demo = yaml.safe_load((DEMO / "deployrisk.yml").read_text("utf-8"))
     data = {
         "project": "loyalty",
         "repo": str(demo_repo),
@@ -76,6 +84,8 @@ def project(
             "prod": {**env, "git_ref": "env/prod", "db": PROD_DSN, "baseline_db": BASELINE_DSN,
                      "config": str(DEMO / "config" / "prod.env")},
         },
+        "tests": demo["tests"],
+        "modules": demo["modules"],
         "shadow_db": {"dsn": shadow_config.admin_dsn, "pg_dump": shlex.join(shadow_config.pg_dump),
                       "dump_source": dump_source_dsn(shadow_config)},
     }  # fmt: skip
@@ -88,7 +98,8 @@ def analyze(project: Path, scenario: str, *args: str) -> tuple[int, Report, str]
     out = project.parent / f"{scenario}.json"
     result = runner.invoke(app, [
         "analyze", "-c", str(project), "--release-ref", RELEASES[scenario],
-        "--sql-patch", str(DEMO / "patches" / scenario), "-f", "json", "-o", str(out), *args,
+        "--sql-patch", str(DEMO / "patches" / scenario), "-f", "json", "-o", str(out),
+        "--coverage", str(DEMO / "coverage" / f"{scenario}.lcov"), *args,
     ])  # fmt: skip
     assert result.exit_code in (0, 1), result.output
     return result.exit_code, Report.from_json(json.loads(out.read_text("utf-8"))), result.output
@@ -98,7 +109,7 @@ def rows(report: Report) -> set[tuple[str, str, str]]:
     return {(f.code.value, f.severity.name, f.subject.display()) for f in report.findings}
 
 
-@pytest.mark.parametrize(("scenario", "level", "score"), [("good", "HIGH", 50),
+@pytest.mark.parametrize(("scenario", "level", "score"), [("good", "HIGH", 65),
                                                           ("flawed", "BLOCKER", 100)])  # fmt: skip
 def test_report_matches_expected(project: Path, scenario: str, level: str, score: int) -> None:
     code, report, output = analyze(project, scenario, "--fail-on", "high")
@@ -110,6 +121,22 @@ def test_report_matches_expected(project: Path, scenario: str, level: str, score
     header = json.dumps(dict(report.release))
     assert "password=***" in header
     assert "password=deployrisk_ro" not in header
+
+
+@pytest.mark.parametrize(("scenario", "percent", "modules"), [
+    ("good", 67, {"campaigns": [2, 0, 1], "database": [3, 0, 1], "points": [1, 0, 1]}),
+    ("flawed", 43, {"database": [2, 0, 2], "points": [1, 0, 2]}),
+])  # fmt: skip
+def test_test_impact_summary(project: Path, scenario: str, percent: int,
+                             modules: dict[str, list[int]]) -> None:  # fmt: skip
+    _, report, _ = analyze(project, scenario)
+    summary = report.test_impact
+    assert summary is not None
+    assert summary["tested_percent"] == percent
+    got = summary["modules"]
+    assert isinstance(got, dict)
+    assert {name: [row["tested"], row["partially tested"], row["untested"]]  # type: ignore[index]
+            for name, row in got.items()} == modules  # fmt: skip
 
 
 def test_fail_on_threshold(project: Path) -> None:
@@ -139,10 +166,13 @@ def test_saved_baseline_snapshot(project: Path) -> None:
 
 def test_markdown_and_junit(project: Path) -> None:
     md = runner.invoke(app, ["analyze", "-c", str(project), "--release-ref", "release/142-flawed",
-                             "--sql-patch", str(DEMO / "patches" / "flawed")])  # fmt: skip
+                             "--sql-patch", str(DEMO / "patches" / "flawed"),
+                             "--coverage", str(DEMO / "coverage" / "flawed.lcov")])  # fmt: skip
     assert md.stdout.startswith("# DeployRisk: `release/142-flawed`")
-    assert "**Risk: ⛔ BLOCKER** · score **100**/100 · 22 findings" in md.stdout
+    assert "**Risk: ⛔ BLOCKER** · score **100**/100 · 26 findings" in md.stdout
+    assert "**43%** of the changed objects were exercised by a test" in md.stdout
     junit = runner.invoke(app, ["analyze", "-c", str(project), "--release-ref", "release/142",
                                 "--sql-patch", str(DEMO / "patches" / "good"), "-f", "junit",
-                                "--fail-on", "high"])  # fmt: skip
-    assert 'tests="10" failures="2"' in junit.stdout
+                                "--fail-on", "high",
+                                "--coverage", str(DEMO / "coverage" / "good.lcov")])  # fmt: skip
+    assert 'tests="13" failures="2"' in junit.stdout

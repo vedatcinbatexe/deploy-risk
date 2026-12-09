@@ -11,6 +11,7 @@ from deployrisk.engine.checks.consistency import check_consistency
 from deployrisk.engine.checks.drift import DEFAULT_MAX_HOPS, check_drift
 from deployrisk.engine.checks.inputs import Release
 from deployrisk.engine.checks.patch_verification import check_patch_verification
+from deployrisk.engine.checks.test_impact import check_test_impact
 from deployrisk.engine.findings import Finding, FindingCode, Report, Severity, Suppressed
 from deployrisk.engine.jsonutil import JsonValue
 from deployrisk.engine.scoring import score
@@ -37,6 +38,7 @@ def run_checks(release: Release, *, max_hops: int = DEFAULT_MAX_HOPS) -> list[Fi
         *verified,
         *check_consistency(release, reported=verified),
         *check_drift(release, reported=verified, max_hops=max_hops),
+        *check_test_impact(release),
     ]
 
 
@@ -67,9 +69,11 @@ def build_report(
     release: Mapping[str, JsonValue] | None = None,
     ignore: Iterable[IgnoreRule] = (),
     severity: Mapping[FindingCode, Severity] | None = None,
+    test_impact: Mapping[str, JsonValue] | None = None,
 ) -> Report:
     kept, suppressed = apply_rules(findings, ignore=ignore, severity=severity)
     result = score(kept)
     return Report(
-        tuple(kept), release or {}, result.value, result.level, suppressed=tuple(suppressed)
-    )
+        tuple(kept), release or {}, result.value, result.level, suppressed=tuple(suppressed),
+        test_impact=test_impact,
+    )  # fmt: skip

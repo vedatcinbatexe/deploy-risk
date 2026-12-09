@@ -17,7 +17,7 @@ TITLES: Mapping[Check, str] = {
     Check.PATCH_VERIFICATION: "Patch Verification: is the release what was tested?",
     Check.CONSISTENCY: "Environment Consistency: will it run on prod?",
     Check.DRIFT: "Drift Detection: will prod behave like test did?",
-    Check.TEST_IMPACT: "Test Impact",
+    Check.TEST_IMPACT: "Test Impact: did a test exercise the change?",
 }
 _SHOWN_EVIDENCE = ("error", "reason", "direction", "reference", "found_as", "read_by", "before",
                    "after", "callers", "statement")  # fmt: skip
@@ -43,6 +43,7 @@ def render_markdown(report: Report) -> str:
                 "|---|---|---|---|---|"]  # fmt: skip
         out += [_row(f) for f in findings]
         out += _details(findings)
+    out += _test_impact(report.test_impact)
     if report.suppressed:
         out += ["", "## Ignored by deployrisk.yml", "", "| Finding | Object | Reason |",
                 "|---|---|---|"]  # fmt: skip
@@ -50,6 +51,29 @@ def render_markdown(report: Report) -> str:
                 f"{_cell(s.reason)} |" for s in report.suppressed]  # fmt: skip
     out.append("")
     return "\n".join(out)
+
+
+def _test_impact(summary: Mapping[str, JsonValue] | None) -> list[str]:
+    """Changed objects per module and how many a test exercised."""
+    if summary is None:
+        return []
+    out = ["", "## Test coverage of the change", ""]
+    percent = summary.get("tested_percent")
+    evidence = (("code (lcov)", "code_assessed"), ("DB (pgTAP)", "db_assessed"))
+    sides = [name for name, key in evidence if summary.get(key)]
+    if percent is None:
+        out.append(f"Nothing assessable changed ({', '.join(sides)}).")
+        return out
+    out.append(f"**{percent}%** of the changed objects were exercised by a test "
+               f"(evidence: {', '.join(sides)}).")  # fmt: skip
+    out += ["", "| Module | Tested | Partially | Untested |", "|---|---|---|---|"]
+    modules = summary.get("modules")
+    for name, row in modules.items() if isinstance(modules, dict) else []:
+        if isinstance(row, dict):
+            keys = ("tested", "partially tested", "untested")
+            counts = " | ".join(str(row.get(k, 0)) for k in keys)
+            out.append(f"| {_cell(name)} | {counts} |")
+    return out
 
 
 def _inputs(release: Mapping[str, JsonValue]) -> list[str]:
