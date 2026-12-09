@@ -63,12 +63,16 @@ A small **Next.js (App Router, TypeScript)** app, `loyalty-web`, on top of the s
 - `engine/jsonutil.py`: deterministic `dumps` / `loads`; both documents carry a `schema_version`.
 - 40 new tests (60 in total, 99% coverage), including a check that ARCHITECTURE §4 and `demo/EXPECTED.md` use exactly the registered codes and default severities.
 
-### A3. SQL body normalization ⬜
+### A3. SQL body normalization ✅
 - `engine/normalize/sql.py`: for function and procedure bodies (which Postgres stores verbatim): strip comments (configurable), collapse whitespace, and lowercase keywords and unquoted identifiers **outside string literals and quoted identifiers**.
 - Bodies keep their **line structure**, so diffs can point at line numbers.
 - Code files are compared by git blob hash, so they don't need normalization in the MVP. Whitespace-insensitive code comparison is a later option.
 
-**Done when:** golden tests pass: pairs that differ only in style normalize identically (including the demo's `campaign_bonus`), and pairs with a real difference don't (including the demo's `calc_points`).
+**Done when:** golden tests pass: pairs that differ only in style normalize identically (including the demo's `campaign_bonus`), and pairs with a real difference don't (including the demo's `calc_points`). ✅
+- `sql/tokenizer.py`: a lenient PostgreSQL/PL/pgSQL tokenizer (nested comments, `E''` strings, dollar quotes, `$1`, `::`, `:=`, `..`, Postgres operator rules). It never raises, and its tokens reassemble the input exactly. A4 reuses it for the statement splitter and body references.
+- `engine/normalize/sql.py`: `normalize_body` (canonical text + hash + lines with original line numbers), `diff_bodies` and `format_diff`.
+- 36 golden pairs (24 same, 12 different), plus rendering, option and diff tests. The demo checks: the good `campaign_bonus` differs in text but normalizes to the tested one, and the flawed `calc_points` diff is exactly the missing `ORDER BY` line, at its original line number.
+- Integration test: `pg_proc.prosrc` is byte-identical to the text between the dollar quotes, and the comparisons hold against the live catalog.
 
 ### A4. Database connectors ⬜
 - **A4a: Postgres catalog** (`connectors/postgres.py`): reads every DB kind from A2 through `pg_catalog`; schema include/exclude filters; read-only session (done in A0); **edges** from `pg_depend`/`pg_rewrite` plus references extracted from PL/pgSQL bodies.

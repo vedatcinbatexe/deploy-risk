@@ -341,3 +341,5 @@ deployrisk/
 | 2026-12-09 | Snapshots and reports serialize to **deterministic JSON** with a `schema_version`, so saved baselines are byte-stable and diffable. |
 | 2026-12-09 | Config values are compared through a **per-run HMAC**, not a plain hash. |
 | 2026-12-09 | Finding codes, their check and default severity live in one registry (`FINDING_SPECS`); a test keeps ARCHITECTURE §4 and `demo/EXPECTED.md` in sync with it. |
+| 2026-12-09 | Function bodies are compared **token by token** after normalization (comments, whitespace, line breaks and keyword/identifier case removed; literals, capitalised quoted identifiers and numbers kept). Line breaks don't affect equality; diffs still point at original line numbers. Type aliases (`int`/`integer`) and number formats (`1.0`/`1.00`) are deliberately **not** normalized. |
+| 2026-12-09 | Our own SQL tokenizer (`deployrisk.sql.tokenizer`) instead of a parser library: it's shared by normalization, the statement splitter and body reference extraction, and it never fails on odd input. |
