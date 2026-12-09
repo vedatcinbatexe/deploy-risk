@@ -118,12 +118,17 @@ A small **Next.js (App Router, TypeScript)** app, `loyalty-web`, on top of the s
 - Inputs: `CodeRelease` gains the T..P / P..T commits; `Release` gains `ConfigRelease` and the code → DB links of both sides.
 - Demo: good → G1–G3 and G5–G9 with their paths (G3 becomes INTERSECTING_DRIFT without a baseline); flawed → F12, F14–F18 and the DB drift of F19.
 
-### A8. Environment Consistency ⬜
+### A8. Environment Consistency ✅
 - `engine/checks/consistency.py`, using the rules in ARCHITECTURE §4.2.
 - DB: `SYNTAX_ERROR`, `UNRESOLVED_DEPENDENCY`, `STATEMENT_FAILED`, `DESTRUCTIVE_CHANGE`, `SIGNATURE_CHANGE`, `DATA_CHANGE`.
 - Cross-layer and code: `CODE_DB_MISMATCH`, `CONFIG_MISSING`, `DEPENDENCY_CHANGE`.
 
-**Done when:** every consistency row in `EXPECTED.md` is detected, with no other consistency findings on the good release.
+**Done when:** every consistency row in `EXPECTED.md` is detected, with no other consistency findings on the good release. ✅
+- Failed shadow statements are classified by SQLSTATE: 42601 → SYNTAX_ERROR; undefined table/column/function/object/schema → UNRESOLVED_DEPENDENCY; anything else → STATEMENT_FAILED. Release routines whose bodies name missing objects are also UNRESOLVED_DEPENDENCY, unless PATCH_OBJECT_MISSING already covers them.
+- DESTRUCTIVE_CHANGE: dropped objects/columns (not a table's own columns twice), narrowed column types (known widenings excluded), NOT NULL without a default on existing rows, TRUNCATE, UPDATE/DELETE without WHERE. Other data statements → DATA_CHANGE.
+- SIGNATURE_CHANGE: a routine dropped or re-signed while DB bodies or code still call it.
+- CODE_DB_MISMATCH with a "found as" hint; CONFIG_MISSING (BLOCKER without a fallback, MEDIUM with one); DEPENDENCY_CHANGE for npm packages added, removed or on a new major.
+- Demo: good → G4 (DATA_CHANGE) and G10 (date-fns) only; flawed → F3a, F6, F10, F11, F13.
 
 ### A9. Scoring, report, CLI ⬜
 - `engine/scoring.py`: severity weights mapped to a 0–100 score and a level (`LOW`/`MEDIUM`/`HIGH`/`BLOCKER`). Each point is traceable to a finding.
