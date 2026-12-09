@@ -15,8 +15,11 @@
 # pg-test and pg-prod each get a read-only role `deployrisk_ro`, which is the
 # only account DeployRisk uses to read customer environments.
 #
-# The `core` CLI service is defined below (profile "tools"). api, worker and web are
-# added here as we build them.
+# The `core` CLI service is defined below (profile "tools"); `api` and `worker` (profile
+# "service") run the DeployRisk service. web is added here when it's built.
+#
+#   docker compose --profile service up -d --build   # API on localhost:54380 (docs: /docs)
+#   docker compose run --rm api create-key admin     # prints an API key once
 # Each one gets its own Dockerfile in its own directory (see ARCHITECTURE.md §10).
 
 name: deployrisk
@@ -97,6 +100,56 @@ services:
       DEPLOYRISK_SHADOW_DSN: postgresql://${SHADOW_USER:-deployrisk_shadow}:${SHADOW_PASSWORD:-deployrisk_shadow}@pg-shadow:5432/postgres
     volumes:
       - ./demo:/work/demo:ro
+
+  # DeployRisk API and analysis worker: one image (api/Dockerfile), two commands.
+  # Credentials are references (env:NAME) resolved by the worker from its environment.
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    image: deployrisk/api:dev
+    profiles: ["service"]
+    depends_on:
+      app-db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    environment: &service-env
+      DEPLOYRISK_STORE_DSN: postgresql://${APP_DB_USER:-deployrisk}:${APP_DB_PASSWORD:-deployrisk}@app-db:5432/${APP_DB_NAME:-deployrisk}
+      DEPLOYRISK_WORKSPACE: /work
+    ports:
+      - "${API_PORT:-54380}:8000"
+    volumes:
+      - ./demo:/work:ro
+
+  worker:
+    image: deployrisk/api:dev
+    profiles: ["service"]
+    command: ["worker"]
+    depends_on:
+      api: { condition: service_healthy }
+    environment:
+      <<: *service-env
+      # the demo project's references (see README: "API")
+      DEPLOYRISK_TEST_DSN: postgresql://deployrisk_ro:${DEPLOYRISK_RO_PASSWORD:-deployrisk_ro}@pg-test:5432/app
+      DEPLOYRISK_PROD_DSN: postgresql://deployrisk_ro:${DEPLOYRISK_RO_PASSWORD:-deployrisk_ro}@pg-prod:5432/app
+      DEPLOYRISK_BASELINE_DSN: postgresql://deployrisk_ro:${DEPLOYRISK_RO_PASSWORD:-deployrisk_ro}@pg-prod:5432/app_baseline
+      DEPLOYRISK_SHADOW_DSN: postgresql://${SHADOW_USER:-deployrisk_shadow}:${SHADOW_PASSWORD:-deployrisk_shadow}@pg-shadow:5432/postgres
+    healthcheck:
+      disable: true
+    volumes:
+      - ./demo:/work:ro
+
+  # Creates or migrates the app store schema, then exits.
+  migrate:
+    image: deployrisk/api:dev
+    profiles: ["service"]
+    entrypoint: ["deployrisk", "store", "upgrade"]
+    command: []
+    depends_on:
+      app-db: { condition: service_healthy }
+    environment:
+      <<: *service-env
+    healthcheck:
+      disable: true
 
 volumes:
   pg-test-data:

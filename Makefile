@@ -4,6 +4,7 @@ PY    ?= python3.12
 VENV  := .venv
 BIN   := $(VENV)/bin
 CORE  := core
+API   := api
 
 .DEFAULT_GOAL := help
 
@@ -17,8 +18,8 @@ $(BIN)/activate:
 	$(BIN)/pip install -q --upgrade pip
 
 .PHONY: install
-install: $(BIN)/activate ## Create .venv and install core with dev tools
-	$(BIN)/pip install -q -e '$(CORE)[dev]'
+install: $(BIN)/activate ## Create .venv and install core and api with dev tools
+	$(BIN)/pip install -q -e '$(CORE)[dev]' -e '$(API)[dev]'
 
 # ---- docker stack -----------------------------------------------------------
 .PHONY: up
@@ -60,25 +61,36 @@ demo: ## Analyze both demo releases; reports in demo/.generated/ (needs `make up
 		-o .generated/report-flawed.md --fail-on never
 
 .PHONY: docker-build
-docker-build: ## Build the core CLI image
-	docker compose --profile tools build core
+docker-build: ## Build the core CLI image and the api/worker image
+	docker compose --profile tools --profile service build core api
+
+.PHONY: service
+service: ## Start the API (localhost:54380/docs) and the worker in docker
+	docker compose --profile service up -d --build --wait api
+	docker compose --profile service up -d worker
+
+.PHONY: openapi
+openapi: ## Regenerate the API contract api/openapi.json
+	cd $(API) && ../$(BIN)/python -m deployrisk_api.openapi openapi.json
 
 # ---- quality ----------------------------------------------------------------
 .PHONY: lint
 lint: ## ruff lint + format check
-	cd $(CORE) && ../$(BIN)/ruff check . && ../$(BIN)/ruff format --check .
+	for d in $(CORE) $(API); do (cd $$d && ../$(BIN)/ruff check . && ../$(BIN)/ruff format --check .) || exit 1; done
 
 .PHONY: fmt
 fmt: ## Auto-fix lint issues and format
-	cd $(CORE) && ../$(BIN)/ruff check --fix . && ../$(BIN)/ruff format .
+	for d in $(CORE) $(API); do (cd $$d && ../$(BIN)/ruff check --fix . && ../$(BIN)/ruff format .) || exit 1; done
 
 .PHONY: typecheck
 typecheck: ## mypy (strict)
 	cd $(CORE) && ../$(BIN)/mypy
+	cd $(API) && ../$(BIN)/mypy
 
 .PHONY: test
-test: ## Unit tests with coverage (integration tests skip if DBs are down)
+test: ## Tests with coverage (tests needing the docker databases skip if they're down)
 	cd $(CORE) && ../$(BIN)/pytest --cov --cov-report=term
+	cd $(API) && ../$(BIN)/pytest --cov --cov-report=term --cov-fail-under=90
 
 .PHONY: coverage-engine
 coverage-engine: ## Fail if engine/ coverage is below 80% (Milestone A); run after `make test`

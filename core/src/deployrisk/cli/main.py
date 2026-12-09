@@ -15,11 +15,13 @@ from deployrisk.cli.common import (
     EXIT_RISK,
     ConfigOption,
     FailOn,
+    StoreOption,
     analyze_project,
     fail,
     summary_line,
 )
 from deployrisk.cli.github import github
+from deployrisk.cli.store import store_app
 from deployrisk.connectors.postgres import connect_readonly, redact_dsn, server_info
 from deployrisk.connectors.postgres_catalog import CatalogOptions, snapshot_database
 from deployrisk.engine.findings import Severity
@@ -101,6 +103,7 @@ def analyze(
         list[Path] | None,
         typer.Option(help="lcov file (repeatable). Default: tests.coverage in deployrisk.yml."),
     ] = None,
+    store: StoreOption = None,
 ) -> None:
     """Analyze a release against test and prod, and report its risk."""
     request = Request(
@@ -109,7 +112,7 @@ def analyze(
         baseline,
         coverage=tuple(p.resolve() for p in coverage or ()),
     )
-    report, _ = analyze_project(config, request)
+    report, _ = analyze_project(config, request, store=store)
     threshold = fail_on.severity
     text = render(report, fmt, fail_on=threshold or Severity.BLOCKER)
     if out is None:
@@ -146,6 +149,7 @@ def snapshot(
 
 
 app.command()(github)
+app.add_typer(store_app, name="store")
 
 
 if __name__ == "__main__":  # pragma: no cover

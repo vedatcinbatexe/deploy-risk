@@ -185,20 +185,20 @@ A small **Next.js (App Router, TypeScript)** app, `loyalty-web`, on top of the s
 
 **Done when:** ✅ the demo app has a Vitest suite and pgTAP tests (`demo/make_coverage.sh` runs the real suite at each release ref). Flagged: good → the expiring-points route, `CampaignBadge.tsx`, `loyalty.points_expiring` (HIGH 65/100, 13 findings, 67% of changes tested); flawed → the route, the reverted transactions route, `public.points_expiring`, `purge_expired_points` (BLOCKER 100/100, 26 findings, 43%). See demo/EXPECTED.md G11–G13, F20–F23.
 
-### B3. App store (Postgres) ⬜
+### B3. App store (Postgres) ✅
 - An SQLAlchemy + Alembic schema from ARCHITECTURE §8: project, environment, run, snapshot, snapshot_object, snapshot_edge, finding, report, approval, deployment_outcome.
 - The CLI can optionally `--store <dsn>` to persist runs. That's the start of the history the ML phase needs.
 
-**Done when:** migrations run up and down cleanly, and repeated CLI runs show up as history rows.
+**Done when:** ✅ migration `0001` goes up, down to base and up again, and the schema it builds equals the models (a test compares them). `deployrisk analyze --store` / `github --store` record every run, failed ones too, and `deployrisk store runs` lists the history. Snapshots keep hashes and metadata for every object, but text only for the objects a finding names; config values are never stored.
 
-### B4. API + worker ⬜
+### B4. API + worker ✅
 - FastAPI: CRUD for projects and environments (credentials referenced, not stored in plain text), `POST /runs`, `GET /runs/{id}`, `GET /runs/{id}/report`, `POST /runs/{id}/approval`, `POST /runs/{id}/outcome`.
-- Worker on a Postgres-backed queue (`procrastinate`) executes the runs.
+- Worker on a Postgres-backed queue executes the runs (the `run` table itself, claimed with `FOR UPDATE SKIP LOCKED`; see the decision log).
 - API-key auth for the MVP. SSO/LDAP comes after the MVP.
 - OpenAPI docs and contract tests.
 - `api/Dockerfile` (one image for api and worker), with `api` and `worker` services added to `docker-compose.yml`.
 
-**Done when:** creating a run through the API produces the same report as the CLI, and an approval is stored with an audit entry.
+**Done when:** ✅ a run created through the API and executed by the worker produces a report JSON equal to `deployrisk analyze`'s for the same release (a test compares them), and an approval is stored with an audit entry. Verified in docker too: `make service`, then the demo project created over HTTP and analyzed by the containerized worker (good release: HIGH 65, 13 findings, 67% tested). The contract is `api/openapi.json`; a test keeps it current.
 
 ### ✅ Milestone B: "Service works"
 Tag `v0.2.0`. GitHub flow and API usable together.

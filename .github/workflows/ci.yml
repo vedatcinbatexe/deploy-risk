@@ -25,7 +25,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: core/pyproject.toml
+          cache-dependency-path: |
+            core/pyproject.toml
+            api/pyproject.toml
 
       - name: Install
         run: make install PY=python
@@ -41,7 +43,7 @@ jobs:
           make up
           make seed
 
-      - name: Tests (unit + integration, including the demo E2E)
+      - name: Tests (core + api; unit, integration, app store, demo E2E)
         run: make test
 
       - name: Coverage of engine/ (≥ 80%)
@@ -125,7 +127,7 @@ jobs:
         run: docker compose down -v
 
   docker:
-    name: core image builds
+    name: images build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -136,3 +138,14 @@ jobs:
           docker run --rm deployrisk/core:ci version
           docker run --rm --entrypoint git deployrisk/core:ci --version
           docker run --rm --entrypoint pg_dump deployrisk/core:ci --version
+      - name: Build api/worker image
+        run: docker build -f api/Dockerfile -t deployrisk/api:ci .
+      - name: Smoke test the service
+        run: |
+          docker run --rm deployrisk/api:ci --help
+          docker run --rm --entrypoint pg_dump deployrisk/api:ci --version
+          docker compose up -d --wait app-db
+          docker compose --profile service up -d --wait api
+          curl -fsS localhost:54380/health
+          docker compose --profile service run --rm -T api create-key ci | grep -q '^dr_'
+          docker compose --profile service down -v

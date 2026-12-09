@@ -14,6 +14,7 @@ from deployrisk.cli.common import (
     EXIT_RISK,
     ConfigOption,
     FailOn,
+    StoreOption,
     analyze_loaded,
     fail,
     load,
@@ -51,6 +52,7 @@ def github(
         list[Path] | None,
         typer.Option(help="lcov file (repeatable). Default: tests.coverage in deployrisk.yml."),
     ] = None,
+    store: StoreOption = None,
 ) -> None:
     """Analyze a pull request in GitHub Actions: report, PR comment, annotations, outputs."""
     env = gh.environ()
@@ -59,7 +61,10 @@ def github(
     ref = release_ref or (pr.head_sha if pr else "HEAD")
     patch = sql_patch.resolve() if sql_patch else _changed_patch(project, pr, patch_root or [])
     cov = tuple(p.resolve() for p in coverage or ())
-    report = analyze_loaded(project, Request(ref, patch, baseline, coverage=cov))
+    repository = pr.repository if pr else env.get("GITHUB_REPOSITORY", "?")
+    by = f"github:{repository}" + (f"#{pr.number}" if pr else "")
+    report = analyze_loaded(project, Request(ref, patch, baseline, coverage=cov), store=store,
+                            triggered_by=by)  # fmt: skip
 
     fail_level, warn_level = fail_on.severity, warn_on.severity
     level = report.level or Severity.LOW

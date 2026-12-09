@@ -220,7 +220,7 @@ Database credentials are always **read-only**. Repositories are read through a l
 
 - **Engine (library):** the snapshot model, normalizers, graph and checks. It's pure and has no I/O beyond the connectors, so it's the most heavily tested part.
 - **CLI:** runs the engine locally and prints or exports a report (JSON, Markdown, JUnit XML for CI). Exit code ≠ 0 when the risk is ≥ a threshold. This is the fastest route to a pilot.
-- **API + worker:** stores runs and history, serves the UI, receives webhooks.
+- **API + worker:** stores runs and history, serves the UI, receives webhooks. One image, two commands (`deployrisk-api serve` / `worker`). The API only queues runs; the worker, on a host that can reach the customer's databases and repositories, executes them with the same `pipeline.analyze` as the CLI, so a stored report is exactly the CLI's. Paths in run requests and project settings (repo, SQL patch, coverage, config files) must be inside the worker's `DEPLOYRISK_WORKSPACE`. API keys (`Authorization: Bearer` or `X-API-Key`) are stored as SHA-256 digests; every change is attributed to the key's name in `audit_log`. Contract: `api/openapi.json`.
 - **Web UI:** project and environment setup, a run list, the report view with diffs and dependency paths, and the approve/reject flow with an audit trail.
 - **Integrations (MVP):** **GitHub only**: a GitHub Action that runs the CLI on a PR, plus a PR comment with the Markdown report. GitLab, Jenkins, Jira and SonarQube come after the MVP. The CLI is CI-agnostic.
 
@@ -278,28 +278,38 @@ deployrisk analyze --release-ref release/142 --sql-patch patches/release-142/ --
 | SQL parsing | `sqlglot` (MIT), postgres dialect, with a tokenizer fallback | ⚠️ `pglast` would give the real Postgres parser, but it is **GPL-3**, which conflicts with the plan's MIT/Apache-only policy, so it's excluded |
 | PL/pgSQL bodies | dollar-quote extraction, then tokenizer-based reference extraction | enough for dependency edges |
 | API | **FastAPI** | same language as the engine; OpenAPI for free |
-| Queue | Postgres-backed jobs (e.g. `procrastinate`) | no Redis or Kafka needed, which makes on-prem simpler |
+| Queue | the `run` table in the app store, claimed with `FOR UPDATE SKIP LOCKED` | no Redis or Kafka needed, which makes on-prem simpler |
+| App store | **SQLAlchemy 2** + **Alembic** (MIT) | typed models; migrations run by `deployrisk store upgrade` |
 | App DB | **PostgreSQL** | |
 | UI | **Next.js + TypeScript** (later phase) | matches Vedat's experience |
 | Packaging | Docker Compose (on-prem first), Helm later | banks need on-prem from day one |
 | Tests | pytest against the compose databases | lets us reach the ≥ 80% coverage target with real DBs |
 
-## 8. Data Model (app store, first cut)
+## 8. Data Model (app store)
+
+`core/src/deployrisk/store/models.py`, migrated by Alembic (`core/src/deployrisk/store/migrations/`).
 
 ```
-project(id, name, settings)
-environment(id, project_id, name, kind[test|prod|other], git_ref, db_config_ref, config_source_ref)
-run(id, project_id, release_ref, sql_patch_ref, status, started_at, finished_at, triggered_by)
-snapshot(id, run_id, environment_id, layer, source, ref, captured_at)
+project(id, name, settings jsonb, created_at)
+environment(id, project_id, name, kind[test|prod|other], git_ref, db_config_ref, baseline_db_ref, config_source_ref)
+run(id, project_id, release_ref, sql_patch_ref, status[queued|running|succeeded|failed], request jsonb,
+    error, triggered_by, created_at, started_at, finished_at)                 -- also the work queue
+snapshot(id, run_id, environment_id, environment, layer, source, ref, captured_at)
 snapshot_object(snapshot_id, kind, namespace, name, hash, normalized_text, metadata jsonb)
 snapshot_edge(snapshot_id, from_key, to_key, kind)
-finding(id, run_id, check, code, severity, layer, object_key, message, evidence jsonb)
-report(run_id, risk_level, score, summary)
-approval(id, run_id, decision, user, comment, decided_at)
-deployment_outcome(run_id, deployed_at, result[success|rollback|incident], notes)   -- ML training labels for later
+finding(id, run_id, check, code, severity, layer, object_key, message, location, path, evidence jsonb,
+        suppressed_reason)
+report(run_id, risk_level, score, summary jsonb, document jsonb)          -- document = the report JSON
+approval(id, run_id, decision[approved|rejected], user, comment, decided_at)
+deployment_outcome(run_id, deployed_at, result[success|rollback|incident], notes, recorded_by, recorded_at)
+                                                                           -- ML training labels for later
+api_key(id, name, key_hash, created_at, revoked_at)
+audit_log(id, at, actor, action, run_id, details jsonb)
 ```
 
-Secrets such as DB passwords are **never stored in the app DB in plain text**. They come from environment variables or a secret file, or Vault later. Config **values** from customer environments are never stored; only hashes are.
+`normalized_text` is kept only for objects a finding names (its subject or path); every other object keeps its hash and metadata. Config objects never keep text.
+
+Secrets such as DB passwords are **never stored in the app DB**. An environment holds a reference (`env:NAME` or `file:/path`, Vault later) that the worker resolves when a run needs it; the API rejects anything else. Config **values** from customer environments are never stored; only hashes are.
 
 ## 9. Security & Compliance (MVP-level)
 - Read-only access to target databases. **Only schema and source metadata** is read, never data rows.
@@ -327,6 +337,7 @@ deployrisk/
     src/deployrisk/{engine,connectors,cli}/
     tests/
   api/                      # FastAPI service + worker (depends on core)           → Dockerfile
+    src/deployrisk_api/  openapi.json  tests/
   web/                      # Next.js UI                                           → Dockerfile
   demo/                     # demo: DB environments, SQL patches, Next.js app history, configs, EXPECTED.md
   docs/
@@ -335,7 +346,7 @@ deployrisk/
 ### Docker conventions
 - Images are multi-stage with a slim runtime stage, run as a non-root user, use pinned base image tags, and have a `HEALTHCHECK` for services.
 - `api` and `worker` share one image with different commands. The core image includes `git` and `postgresql-client` (for `pg_dump`).
-- Local ports: `app-db` 54320, `pg-test` 54321, `pg-prod` 54322, `pg-shadow` 54323 (api and web get theirs when they're added).
+- Local ports: `app-db` 54320, `pg-test` 54321, `pg-prod` 54322, `pg-shadow` 54323, `api` 54380 (web gets its own when it's added).
 - Customer environments are only ever accessed with the read-only role. In the local stack, `deployrisk_ro` has `pg_read_all_data` and `default_transaction_read_only = on`.
 
 ## 12. Decision Log
@@ -381,3 +392,7 @@ deployrisk/
 | 2026-12-09 | The drift graph is the union of T's and R's edges (code, DB, config) plus the code → DB links of both sides: a dependency that exists on either side can carry the risk. Objects already reported by Patch Verification, and the objects on those findings' paths, aren't drift again. |
 | 2026-12-09 | Test Impact reads pgTAP tests statically (which objects they reference) instead of running them: no test database or pg_prove is needed, and the answer is about the tests that ship with the release. Coverage reports are produced by the customer's own test run and passed in; a configured report that's missing is an error, never "nothing is tested". Test files are excluded from drift and from SQL patch auto-detection. |
 | 2026-12-09 | In the shadow, `BEGIN`/`COMMIT` and psql meta-commands in a patch are skipped (DeployRisk owns the transaction), and `CREATE/DROP INDEX CONCURRENTLY` is applied without `CONCURRENTLY` (same result on an empty shadow); both are recorded on the statement. |
+| 2026-12-09 | The worker's queue is the `run` table (`FOR UPDATE SKIP LOCKED`) instead of `procrastinate`: one less dependency, the queue state *is* the run status the API shows, and nothing but the app store's Postgres is needed. |
+| 2026-12-09 | The app store keeps **hashes and metadata for every snapshot object, but text only for objects a finding names**, and never config values. History stays small and the evidence behind every finding stays reviewable. The full report is stored as its JSON, so every format renders from the store exactly as from the CLI. |
+| 2026-12-09 | Credentials are **references** (`env:NAME`, `file:/path`) resolved by the worker; the API never receives or returns a DSN. Paths in project settings and run requests are confined to the worker's workspace. API keys are stored as SHA-256 digests and shown once. |
+| 2026-12-09 | The CLI and the worker share `deployrisk.pipeline.analyze`; a project created through the API is parsed by the same `parse_project` as `deployrisk.yml`. A test asserts that a run through the API produces the CLI's report. |

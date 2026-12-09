@@ -58,13 +58,35 @@ The repository is also a GitHub Action. It analyzes the PR head (and the SQL pat
     warn-on: high
 ```
 
+### Run history (app store)
+
+Add `--store` (or `DEPLOYRISK_STORE_DSN`) to `analyze` or `github` to record every run, its snapshots, findings and report in the app store (`app-db` locally):
+
+```bash
+export DEPLOYRISK_STORE_DSN=postgresql://deployrisk:deployrisk@localhost:54320/deployrisk
+deployrisk store upgrade          # create or migrate the schema
+deployrisk analyze ... --store "$DEPLOYRISK_STORE_DSN"
+deployrisk store runs             # the history
+```
+
+### API and worker
+
+```bash
+make service                                         # API on localhost:54380 (docs: /docs) + worker
+docker compose run --rm api create-key admin         # prints an API key, once
+curl -H "Authorization: Bearer $KEY" localhost:54380/projects
+```
+
+Projects and environments are created over the API. Credentials are references (`env:NAME` or `file:/path`) that the worker resolves; paths are relative to the worker's workspace (the demo is mounted at `/work`). `POST /runs` queues an analysis, `GET /runs/{id}/report?format=md|json|junit` returns the same report as the CLI, and `POST /runs/{id}/approval` / `/outcome` record the decision and what happened after the deployment. The contract is [api/openapi.json](api/openapi.json).
+
 `make help` lists every command. `make reset` deletes all local database data.
 
 ## Repository layout
 
 | Path | What |
 |---|---|
-| `core/` | Python package `deployrisk`: engine, connectors, CLI (with its own `Dockerfile`) |
+| `core/` | Python package `deployrisk`: engine, connectors, CLI, app store (with its own `Dockerfile`) |
+| `api/` | Python package `deployrisk_api`: the FastAPI service and the analysis worker (one `Dockerfile`) |
 | `demo/` | Demo: DB environments and SQL patches, the `loyalty-web` Next.js app as git overlays (`demo/app/`), per-environment configs, `deployrisk.yml`, and `EXPECTED.md` |
 | `docker/` | Init scripts for the local Postgres containers |
 | `docker-compose.yml` | Local stack |
