@@ -1,0 +1,31 @@
+# DeployRisk project configuration for the demo (consumed from roadmap step A9).
+# Paths are relative to this file.
+project: loyalty
+
+repo: .generated/loyalty-web          # built by ./make_app_repo.sh
+code:
+  language: typescript
+  root: .
+
+database:
+  schemas: [loyalty, reporting]
+
+config:
+  # Keys that are expected to differ per environment: never reported as drift.
+  env_specific: [DATABASE_URL]
+
+environments:
+  test:
+    git_ref: env/test
+    db: ${DEPLOYRISK_TEST_DSN}
+    config: config/test.env
+  prod:
+    git_ref: env/prod
+    db: ${DEPLOYRISK_PROD_DSN}
+    baseline_db: ${DEPLOYRISK_BASELINE_DSN}
+    config: config/prod.env
+
+shadow_db: ${DEPLOYRISK_SHADOW_DSN}
+
+drift:
+  max_hops: 2

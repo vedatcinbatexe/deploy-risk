@@ -28,3 +28,6 @@ reports/
 .DS_Store
 .idea/
 .vscode/
+
+# Demo build output (rebuilt by demo/make_app_repo.sh)
+demo/.generated/

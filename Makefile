@@ -34,8 +34,12 @@ reset: ## Stop the stack and delete all database volumes
 	docker compose down -v
 
 .PHONY: seed
-seed: ## Load the demo dataset into pg-test, pg-prod and the prod baseline
+seed: demo-repo ## Load the demo databases and build the demo app repo
 	./demo/seed.sh
+
+.PHONY: demo-repo
+demo-repo: ## Build the demo Next.js app git repo into demo/.generated/
+	./demo/make_app_repo.sh > /dev/null
 
 .PHONY: docker-build
 docker-build: ## Build the core CLI image

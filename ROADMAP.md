@@ -11,7 +11,7 @@ Legend: ⬜ not started · 🟨 in progress · ✅ done
 
 ## Phase A: Engine + CLI
 
-The goal is for `deployrisk analyze` to compare a SQL patch folder against live test and prod Postgres databases and print a useful report.
+The goal is for `deployrisk analyze` to take a release (a git ref and/or a SQL patch folder), compare it with what test and prod actually run (code, database, config), and print a useful report.
 
 ### A0. Project skeleton ✅
 - Python 3.12 package `deployrisk` in `core/` (src layout), `pyproject.toml` (hatchling), `venv` + `pip` via `make install`.
@@ -26,7 +26,7 @@ The goal is for `deployrisk analyze` to compare a SQL patch folder against live 
 
 **Done when:** `make up && make check` passes. ✅ (12 tests, 97% coverage)
 
-### A1. Demo dataset ✅
+### A1. Demo: database ✅
 A synthetic **loyalty** domain (tiers, members, accounts, transactions, point rules, campaigns) in PL/pgSQL-heavy style: business logic lives in functions, procedures, triggers and views. The full story and expected findings are in [demo/EXPECTED.md](demo/EXPECTED.md).
 - `demo/base/`: the last released schema, shared by every environment.
 - `demo/test_changes/`: applied **only to test**:
@@ -41,86 +41,84 @@ A synthetic **loyalty** domain (tiers, members, accounts, transactions, point ru
 
 **Done when:** `make seed` builds the DBs from scratch, and the drift is the intended one. ✅ Guarded by `tests/integration/test_demo_dataset.py`. Both patches were also applied to a scratch copy of prod and compared with test at catalog level, and the results match `EXPECTED.md`.
 
+### A1b. Demo: application code + config ✅
+A small **Next.js (App Router, TypeScript)** app, `loyalty-web`, on top of the same loyalty database, with realistic git history. The source lives in `demo/app/` as ordered **overlays**. `demo/make_app_repo.sh` builds a real git repo from them into `demo/.generated/loyalty-web` (git-ignored, rebuilt deterministically).
+- Branches: `env/prod` (what prod runs, including a hotfix commit), `env/test` (release + WIP features merged), `release/142` (the correct release), `release/142-flawed` (a bad cherry-pick plus a commit after QA).
+- `demo/config/test.env`, `demo/config/prod.env`: environment config with one key missing in prod and one differing value.
+- `demo/deployrisk.yml`: the demo's project config (environments, schemas, `env_specific` config keys).
+- `demo/EXPECTED.md` gets the code, config and cross-layer findings: 10 for the good scenario, 18 rows plus DB drift for the flawed one.
+
+**Done when:** the script builds the repo with stable branch contents, and a test checks the branch layout and the seeded differences. ✅ `make seed` builds it, the SHAs are identical on every rebuild, and `core/tests/test_demo_app_repo.py` guards the branch diffs, the untested commit (by patch-id) and the reverted hotfix.
+
 ### A2. Snapshot model ⬜
-- `engine/model.py`: `ObjectKey(kind, schema, name, signature)`, `ObjectVersion`, `Snapshot`, `Finding`, `Severity`, `Report`.
-- Object kinds: `TABLE`, `COLUMN`, `CONSTRAINT`, `INDEX`, `VIEW`, `MATERIALIZED_VIEW`, `FUNCTION`, `PROCEDURE`, `TRIGGER`, `SEQUENCE`, `TYPE`, `SCHEMA`.
-- Tables are modelled as a parent object plus child objects (columns, constraints, indexes), so diffs are granular. "Column `amount` type changed" is more useful than "table differs".
-- Serialization to and from JSON, so snapshots can be saved and compared offline.
+- `engine/model.py`: `Layer` (code, db, config), `ObjectKind`, `ObjectKey(kind, namespace, name)`, `ObjectVersion`, `Edge(src, dst, kind)`, `Snapshot`, `Finding`, `Severity`, `Report`.
+- DB kinds: `TABLE`, `COLUMN`, `CONSTRAINT`, `INDEX`, `VIEW`, `MATERIALIZED_VIEW`, `FUNCTION`, `PROCEDURE`, `TRIGGER`, `SEQUENCE`, `TYPE`, `SCHEMA`. Code kinds: `FILE`, `PACKAGE`. Config kind: `CONFIG`.
+- Tables are a parent object plus child objects (columns, constraints, indexes), so diffs are granular.
+- `SnapshotDiff`: added, removed and changed keys between two snapshots.
+- JSON serialization, so snapshots can be saved and compared offline.
 
 **Done when:** the model has unit tests and a snapshot round-trips through JSON losslessly.
 
-### A3. Normalization ⬜
-- `engine/normalize/sql.py`: lowercase unquoted identifiers and keywords, collapse whitespace, remove comments (configurable), strip `CREATE OR REPLACE` / `CREATE` differences, default the schema to `public`, canonicalize the function header (argument types, `RETURNS`, `LANGUAGE`, volatility, `SECURITY`), and leave dollar-quote tags out of the comparison.
-- Function bodies keep their **line structure**, so diffs can point at line numbers.
-- Golden tests: pairs that are written differently but mean the same thing must normalize identically, and pairs with a real difference must not.
+### A3. SQL body normalization ⬜
+- `engine/normalize/sql.py`: for function and procedure bodies (which Postgres stores verbatim): strip comments (configurable), collapse whitespace, and lowercase keywords and unquoted identifiers **outside string literals and quoted identifiers**.
+- Bodies keep their **line structure**, so diffs can point at line numbers.
+- Code files are compared by git blob hash, so they don't need normalization in the MVP. Whitespace-insensitive code comparison is a later option.
 
-**Done when:** ≥ 30 golden-pair tests pass, including `pg_get_functiondef` output compared with hand-written DDL for the same function.
+**Done when:** golden tests pass: pairs that differ only in style normalize identically (including the demo's `campaign_bonus`), and pairs with a real difference don't (including the demo's `calc_points`).
 
-### A4. Connectors ⬜
-- **A4a: Postgres catalog connector** (`connectors/postgres.py`):
-  - Reads through `pg_catalog`: schemas, tables, columns, constraints, indexes, views (`pg_get_viewdef`), matviews, functions and procedures (`pg_get_functiondef`), triggers (`pg_get_triggerdef`), sequences, enum and composite types.
-  - Schema include/exclude filters (system schemas are excluded by default).
-  - Opens a `READ ONLY` transaction, refuses to run otherwise, and logs a warning if the role has write privileges.
-- **A4b: Patch-folder reader** (`connectors/patch.py`):
-  - Accepts a folder or `.zip`. Runs scripts in lexical order, or in the order given by an optional `manifest.txt`.
-  - Splits statements correctly (dollar quotes, `$tag$`, comments, `;` inside strings).
-  - Classifies each statement (CREATE/REPLACE, ALTER, DROP, DML, other) and records the target object, **file and line**, for evidence and for the static rules.
-- **A4c: Shadow database** (`connectors/shadow.py`, ARCHITECTURE §2.1):
-  - A `pg-shadow` service in docker-compose (Postgres 16, `tmpfs`, not reachable by customer credentials). The core image gets `postgresql-client` for `pg_dump`.
-  - Copy prod's schema into a fresh shadow DB with `pg_dump --schema-only` (read-only role), then restore.
-  - Apply the patch statement by statement in savepoints, collecting errors with file and line, then snapshot the shadow with the catalog connector. Drop the shadow DB afterwards.
+### A4. Database connectors ⬜
+- **A4a: Postgres catalog** (`connectors/postgres.py`): reads every DB kind from A2 through `pg_catalog`; schema include/exclude filters; read-only session (done in A0); **edges** from `pg_depend`/`pg_rewrite` plus references extracted from PL/pgSQL bodies.
+- **A4b: SQL patch reader** (`connectors/sql_patch.py`): folder or `.zip`, lexical order or `manifest.txt`; a statement splitter that handles dollar quotes, comments and `;` in strings; classifies each statement (CREATE/REPLACE, ALTER, DROP, DML, other) with its target object, file and line.
+- **A4c: Shadow database** (`connectors/shadow.py`): a `pg-shadow` compose service (Postgres 16, `tmpfs`); `pg_dump --schema-only` from prod with the read-only role; apply the patch statement by statement in savepoints, collecting errors with file and line; snapshot it; drop it. The core image gets `postgresql-client`.
 
-**Done when:** connector tests run against the docker DBs, the catalog snapshot of `pg-test` matches the demo dataset's object list, and applying `patches/flawed` to the shadow reports exactly one failing statement (`03_views.sql`).
+**Done when:** the `pg-test` snapshot matches the demo's object list and expected edges (e.g. `calc_points → get_tier_multiplier`), and applying `patches/flawed` to the shadow reports exactly one failing statement (`03_views.sql`).
 
-### A5. Patch Verification check ⬜
-- `engine/checks/patch_verification.py`
-- Input: T (test), P (prod), S (shadow = prod + patch). The patch set is the set of objects where S ≠ P.
-- Findings and their exact rules are in ARCHITECTURE §3.1: `PATCH_OBJECT_DIFFERS` (with a unified diff and line numbers), `PATCH_OBJECT_MISSING` (referenced and non-existent in prod), `PATCH_OBJECT_EXTRA`, `PATCH_WRONG_TARGET` (an EXTRA object matching a T object under another schema, name or signature).
-- Tables need no special ALTER handling: the shadow already holds the post-patch table, so columns and constraints are compared directly.
+### A5. Code and config connectors ⬜
+- **A5a: Git** (`connectors/git.py`): file tree and blob hashes at a ref; `rev-list` between refs (commits on each side); changed files per commit; works on a local clone; refuses to write.
+- **A5b: TS/JS import graph** (`connectors/typescript.py`): `tree-sitter` parsing of `.ts/.tsx/.js/.jsx/.mjs/.cjs`; resolves relative imports, `tsconfig.json` `paths` (`@/…`), `index` files and extensions; marks external packages; extracts **code→DB** references (`schema.object` in SQL strings and template literals, `.rpc('name')`) and **code→config** references (`process.env.X`, `import.meta.env.X`).
+- **A5c: Config** (`connectors/config.py`): `.env`, JSON and YAML flattened to keys; values hashed, never stored.
+- **A5d: npm dependencies** (`connectors/npm.py`): `package.json` plus `package-lock.json` (pnpm and yarn later): direct dependencies and resolved versions.
 
-**Done when:** the flawed demo patch produces exactly F1, F2, F4 and F5 from `EXPECTED.md`, and the good patch produces none.
+**Done when:** on the demo repo, the `env/test` snapshot has the expected import edges (e.g. `app/api/points/route.ts → lib/points.ts → lib/tier.ts`), code→DB edges (`lib/points.ts → loyalty.calc_points`) and code→config edges.
 
-### A6. Dependency graph + Drift Detection ⬜
-- `engine/deps.py`: a graph with edges from `pg_depend` and `pg_rewrite` (views, FKs, triggers → functions) **plus** references parsed from PL/pgSQL bodies (calls, table reads and writes).
-- `engine/checks/drift.py`: drift is the set of objects where S ≠ T, minus objects already reported by Patch Verification.
-  - `INTERSECTING_DRIFT` (HIGH): a drift object is within N hops of a patch object (default N = 2), with the dependency path shown as evidence.
-  - `PROD_ONLY_CHANGE` (MEDIUM): with a baseline (`--baseline` DSN or snapshot), a drift object that changed on prod (P ≠ B), e.g. a hotfix that test never had.
-  - `UNRELATED_DRIFT` (INFO).
+### A6. Patch Verification ⬜
+- `engine/checks/patch_verification.py`, using the rules in ARCHITECTURE §4.1.
+- DB: `PATCH_OBJECT_DIFFERS` (with a line diff), `PATCH_OBJECT_MISSING`, `PATCH_OBJECT_EXTRA`, `PATCH_WRONG_TARGET`.
+- Code: `UNTESTED_CODE` (with the responsible commits), `MISSING_MODULE`.
 
-**Done when:** D1, D2 and D3 from `EXPECTED.md` are reported with the right codes and paths, both with and without a baseline.
+**Done when:** every Patch Verification row in `EXPECTED.md` is produced for the flawed release and the flawed patch, and nothing from this check for the good ones.
 
-### A7. Environment Consistency check ⬜
-- `engine/checks/consistency.py`: built on the shadow apply results (A4c) plus static rules on the statements (ARCHITECTURE §3.2).
-  - `SYNTAX_ERROR` and `STATEMENT_FAILED`: statements Postgres rejected in the shadow, with file and line.
-  - `UNRESOLVED_DEPENDENCY`: failed statements caused by missing objects or columns, plus missing references found in PL/pgSQL bodies (folded into `PATCH_OBJECT_MISSING` when that already explains it).
-  - `DESTRUCTIVE_CHANGE`: `DROP TABLE/COLUMN/FUNCTION/VIEW/INDEX`, `TRUNCATE`, column type narrowing, `NOT NULL` added without a default, unqualified DELETE or UPDATE.
-  - `SIGNATURE_CHANGE`: function argument types changed while callers still use the old signature.
-  - `DATA_CHANGE` (INFO): qualified data statements.
-- Later, behind a flag: the `plpgsql_check` extension in the shadow image, for deeper body validation.
+### A7. Combined graph + Drift Detection ⬜
+- `engine/graph.py`: one graph over code, DB and config objects, with typed edges.
+- `engine/checks/drift.py`, using the rules in ARCHITECTURE §4.3: `INTERSECTING_DRIFT` (with the path, possibly crossing layers), `PROD_ONLY_CHANGE` (code: commits in `test..prod`; DB: needs a baseline), `CONFIG_DRIFT`, `UNRELATED_DRIFT`.
 
-**Done when:** F3, F6 and G2 from `EXPECTED.md` are detected, with no other consistency findings on the good patch.
+**Done when:** every drift row in `EXPECTED.md` is reported with the right code and path, both with and without a DB baseline.
 
-### A8. Scoring, report, CLI ⬜
+### A8. Environment Consistency ⬜
+- `engine/checks/consistency.py`, using the rules in ARCHITECTURE §4.2.
+- DB: `SYNTAX_ERROR`, `UNRESOLVED_DEPENDENCY`, `STATEMENT_FAILED`, `DESTRUCTIVE_CHANGE`, `SIGNATURE_CHANGE`, `DATA_CHANGE`.
+- Cross-layer and code: `CODE_DB_MISMATCH`, `CONFIG_MISSING`, `DEPENDENCY_CHANGE`.
+
+**Done when:** every consistency row in `EXPECTED.md` is detected, with no other consistency findings on the good release.
+
+### A9. Scoring, report, CLI ⬜
 - `engine/scoring.py`: severity weights mapped to a 0–100 score and a level (`LOW`/`MEDIUM`/`HIGH`/`BLOCKER`). Each point is traceable to a finding.
-- Report renderers: **JSON** (stable schema, versioned), **Markdown** (also used for the PR comment), and **JUnit XML** for CI.
+- Report renderers: **JSON** (stable, versioned schema), **Markdown** (also used for the PR comment), and **JUnit XML** for CI. Findings grouped by layer and check, with paths and diffs.
+- `deployrisk.yml` project config (ARCHITECTURE §6): environments, schemas, code root, ignore rules (with a required reason, for auditability), severity overrides.
 - CLI (`typer`):
   ```
-  deployrisk analyze --patch ./patches/flawed \
-      --test  "postgresql://deployrisk_ro@localhost:54321/app" \
-      --prod  "postgresql://deployrisk_ro@localhost:54322/app" \
-      --baseline "postgresql://deployrisk_ro@localhost:54322/app_baseline" \
-      --shadow "postgresql://postgres@localhost:54323/postgres" \
+  deployrisk analyze --config deployrisk.yml \
+      --release-ref release/142-flawed \
+      --sql-patch demo/patches/flawed \
       --format md --out report.md --fail-on high
-  deployrisk snapshot --dsn ... --out prod.json      # offline capture
-  deployrisk analyze --test-snapshot test.json --prod-snapshot prod.json ...
+  deployrisk snapshot --env prod --out prod.json     # e.g. save a DB baseline after a deployment
   ```
-- Config file `deployrisk.yml`: schema filters, normalization options, severity overrides and ignore rules (with a required reason, for auditability).
 - DSN passwords come from env vars or `~/.pgpass`, and are never printed.
 
-**Done when:** the full end-to-end run on the demo gives a report that matches `EXPECTED.md` exactly, and the exit code is correct for `--fail-on`.
+**Done when:** the full end-to-end run on the demo, good and flawed, gives a report that matches `EXPECTED.md` exactly, and the exit code is correct for `--fail-on`.
 
 ### ✅ Milestone A: "Engine works"
-- The demo E2E test is green in CI and coverage of `engine/` is ≥ 80%.
+- The demo E2E test (code + DB + config) is green in CI and coverage of `engine/` is ≥ 80%.
 - Tag `v0.1.0`.
 - **Demo-able to pilot candidates from a laptop.**
 
@@ -129,21 +127,21 @@ A synthetic **loyalty** domain (tiers, members, accounts, transactions, point ru
 ## Phase B: Integration and service
 
 ### B1. GitHub Action + PR comment ⬜
-- `action.yml` (Docker or composite) that runs `deployrisk analyze` on the patch folder changed in the PR.
+- `action.yml` (Docker or composite) that runs `deployrisk analyze` with the PR head as the release ref, plus the SQL patch folder if the PR changes one.
 - Posts or updates a **single sticky PR comment** with the Markdown report, and sets a check run status (pass, warn or fail).
 - An example workflow in `examples/github/`.
 
-**Done when:** a sample repo's PR containing the flawed patch gets the comment and a failing check.
+**Done when:** a PR on the demo app repo with the flawed release gets the comment and a failing check.
 
 ### B2. Test Impact ⬜
-- Module mapping rules in `deployrisk.yml` (schema or name prefix → module).
-- Ingest **pgTAP** results and coverage (e.g. `plpgsql_check` profiler output), plus Cobertura/JaCoCo/lcov for app code.
+- Module mapping rules in `deployrisk.yml` (path prefix, Next.js route, or SQL schema → module).
+- Ingest **lcov** (Jest/Vitest) for TS/JS, **pgTAP** results for DB code, and Cobertura/JaCoCo for other languages.
 - `UNTESTED_CHANGE` findings; a "tested objects %" section in the report.
 
-**Done when:** the demo includes pgTAP tests for some functions, and the untested changed ones are flagged.
+**Done when:** the demo app has Vitest coverage and some pgTAP tests, and the untested changed files and functions are flagged.
 
 ### B3. App store (Postgres) ⬜
-- An SQLAlchemy + Alembic schema from ARCHITECTURE §7: project, environment, run, snapshot, snapshot_object, finding, report, approval, deployment_outcome.
+- An SQLAlchemy + Alembic schema from ARCHITECTURE §8: project, environment, run, snapshot, snapshot_object, snapshot_edge, finding, report, approval, deployment_outcome.
 - The CLI can optionally `--store <dsn>` to persist runs. That's the start of the history the ML phase needs.
 
 **Done when:** migrations run up and down cleanly, and repeated CLI runs show up as history rows.
@@ -165,7 +163,7 @@ Tag `v0.2.0`. GitHub flow and API usable together.
 ## Phase C: UI and packaging
 
 ### C1. Web UI (Next.js + TypeScript) ⬜
-- Pages: projects → environments → run list → **report view** (findings grouped by check and severity, side-by-side diffs, dependency path for drift) → approve or reject with a comment.
+- Pages: projects → environments → run list → **report view** (findings grouped by layer, check and severity; side-by-side diffs; dependency paths across code, DB and config) → approve or reject with a comment.
 - A typed API client generated from OpenAPI.
 - `web/Dockerfile` (Next.js standalone output) and a `web` service in `docker-compose.yml`.
 - Turkish and English i18n from day one, as the business plan requires Turkish UI support.
@@ -187,7 +185,7 @@ Tag `v0.2.0`. GitHub flow and API usable together.
 - Measured overall coverage ≥ 80% and an E2E suite in CI.
 
 ### 🎯 Milestone MVP: `v1.0.0-mvp`
-- [ ] Patch Verification, Drift Detection and Environment Consistency are working against live Postgres
+- [ ] Patch Verification, Drift Detection and Environment Consistency working across **code (TS/JS via git), PostgreSQL and config**
 - [ ] CLI, GitHub Action, API and Web UI
 - [ ] On-prem Docker Compose package
 - [ ] Automated test coverage ≥ 80%
@@ -201,5 +199,7 @@ Tag `v0.2.0`. GitHub flow and API usable together.
 - **LLM explanations**, sending no personal data and with an optional local model.
 - **Oracle connector** (PL/SQL), then MSSQL.
 - **More integrations:** GitLab, Jenkins, Jira, SonarQube.
-- **App-code config diff:** properties, YAML and env files across environments.
+- **More languages** for the import graph: Java, C#, Python.
+- **More config sources:** Kubernetes ConfigMaps/Secrets, Vault (key names only).
+- **Deployed-version discovery:** read the running commit from a `/version` endpoint or CI/CD deployment records.
 - SSO/LDAP, RBAC, ISO 27001 readiness.
