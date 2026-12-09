@@ -161,7 +161,7 @@ A small **Next.js (App Router, TypeScript)** app, `loyalty-web`, on top of the s
 
 ## Phase B: Integration and service
 
-### B1. GitHub Action + PR comment 🟡
+### B1. GitHub Action + PR comment ✅
 - `action.yml` (Docker or composite) that runs `deployrisk analyze` with the PR head as the release ref, plus the SQL patch folder if the PR changes one.
 - Posts or updates a **single sticky PR comment** with the Markdown report, and sets a check run status (pass, warn or fail).
 - An example workflow in `examples/github/`.
@@ -173,7 +173,7 @@ A small **Next.js (App Router, TypeScript)** app, `loyalty-web`, on top of the s
 - ✅ One sticky comment, found again by a hidden marker and updated; shortened at a section boundary past 60,000 characters. A failing comment API call is a warning, never hides the result.
 - ✅ Git resolves `env/test` as `origin/env/test` when only the remote branch exists (an Actions checkout).
 - ✅ `examples/github/deployrisk.yml`; CI runs the action itself on the demo: flawed → `fail BLOCKER 100`, good → `warn HIGH 50`.
-- ⬜ The "done when" PR: needs the demo app repo on GitHub with its databases reachable from the runner.
+- ✅ The "done when" PR: the demo app is published as [vedatcinbatexe/loyalty-web](https://github.com/vedatcinbatexe/loyalty-web) (built by `demo/make_app_repo.sh`; its workflow starts the simulated databases from this repo). [PR #1](https://github.com/vedatcinbatexe/loyalty-web/pull/1) (flawed) gets a failing check, the BLOCKER 100/100 comment with 22 findings and 17 annotations; [PR #3](https://github.com/vedatcinbatexe/loyalty-web/pull/3) (good) passes with a HIGH 50/100 warning. Demo PRs must never be merged: `env/prod` has to stay the pre-release prod.
 
 ### B2. Test Impact ⬜
 - Module mapping rules in `deployrisk.yml` (path prefix, Next.js route, or SQL schema → module).
