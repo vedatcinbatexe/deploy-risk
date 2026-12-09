@@ -44,7 +44,8 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "N", "S", "PT"]
 ignore = []
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S603", "S607"]  # assert and calling git/bash are fine in tests
+# assert, calling git/bash, and parsing the XML our own renderer wrote are fine in tests
+"tests/**" = ["S101", "S314", "S603", "S607"]
 # catalog queries are assembled from constant fragments only; all values are bound parameters
 "src/deployrisk/connectors/postgres_catalog.py" = ["S608"]
 

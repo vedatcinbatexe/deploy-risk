@@ -41,6 +41,22 @@ seed: demo-repo ## Load the demo databases and build the demo app repo
 demo-repo: ## Build the demo Next.js app git repo into demo/.generated/
 	./demo/make_app_repo.sh > /dev/null
 
+# The demo DSNs are the local docker-compose defaults; pg_dump runs inside pg-shadow.
+RO_DSN := postgresql://deployrisk_ro:deployrisk_ro
+DEMO_ENV := DEPLOYRISK_TEST_DSN=$(RO_DSN)@localhost:54321/app \
+	DEPLOYRISK_PROD_DSN=$(RO_DSN)@localhost:54322/app \
+	DEPLOYRISK_BASELINE_DSN=$(RO_DSN)@localhost:54322/app_baseline \
+	DEPLOYRISK_SHADOW_DSN=postgresql://deployrisk_shadow:deployrisk_shadow@localhost:54323/postgres \
+	DEPLOYRISK_PG_DUMP="docker exec -e PGPASSWORD deployrisk-pg-shadow pg_dump" \
+	DEPLOYRISK_DUMP_SOURCE_DSN=$(RO_DSN)@pg-prod:5432/app
+
+.PHONY: demo
+demo: ## Analyze both demo releases; reports in demo/.generated/ (needs `make up seed`)
+	cd demo && $(DEMO_ENV) ../$(BIN)/deployrisk analyze --release-ref release/142 \
+		--sql-patch patches/good -o .generated/report-good.md --fail-on never
+	cd demo && $(DEMO_ENV) ../$(BIN)/deployrisk analyze --release-ref release/142-flawed \
+		--sql-patch patches/flawed -o .generated/report-flawed.md --fail-on never
+
 .PHONY: docker-build
 docker-build: ## Build the core CLI image
 	docker compose --profile tools build core

@@ -28,6 +28,22 @@ Talk to a database through the CLI, locally or in Docker:
 docker compose run --rm core ping --dsn postgresql://deployrisk_ro:deployrisk_ro@pg-test:5432/app
 ```
 
+Analyze the demo releases (the expected results are in [demo/EXPECTED.md](demo/EXPECTED.md)):
+
+```bash
+make demo           # writes demo/.generated/report-good.md and report-flawed.md
+```
+
+On your own project, write a `deployrisk.yml` (see [demo/deployrisk.yml](demo/deployrisk.yml)) and run:
+
+```bash
+deployrisk analyze --release-ref release/142 --sql-patch patches/release-142 --fail-on high
+deployrisk analyze ... --format json --out report.json    # or md (default), junit
+deployrisk snapshot --env prod --out prod-baseline.json   # after a deployment: the next baseline
+```
+
+Exit codes: `0` below `--fail-on`, `1` at or above it, `2` when an input can't be read.
+
 `make help` lists every command. `make reset` deletes all local database data.
 
 ## Repository layout

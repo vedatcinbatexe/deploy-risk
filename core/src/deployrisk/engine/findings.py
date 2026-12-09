@@ -214,6 +214,21 @@ class Finding:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class Suppressed:
+    """A finding an ignore rule in deployrisk.yml matched: kept in the report, with the reason."""
+
+    finding: Finding
+    reason: str
+
+    def to_json(self) -> dict[str, JsonValue]:
+        return {"reason": self.reason, "finding": self.finding.to_json()}
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, JsonValue]) -> Suppressed:
+        return cls(Finding.from_json(get_obj(data, "finding")), get_str(data, "reason"))
+
+
 REPORT_SCHEMA_VERSION: Final = 1
 
 
@@ -221,17 +236,21 @@ REPORT_SCHEMA_VERSION: Final = 1
 class Report:
     """The result of one analysis run.
 
-    ``score`` and ``level`` are filled in by scoring (roadmap A9); until then
-    they are None and ``highest_severity`` is the best summary.
+    ``score`` and ``level`` come from ``engine.scoring``; ``suppressed`` findings
+    don't count towards them.
     """
 
     findings: tuple[Finding, ...]
     release: Mapping[str, JsonValue] = field(default_factory=dict)  # refs, patch path, environments
     score: int | None = None
     level: Severity | None = None
+    suppressed: tuple[Suppressed, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "findings", tuple(sorted(self.findings, key=Finding.sort_key)))
+        object.__setattr__(
+            self, "suppressed", tuple(sorted(self.suppressed, key=lambda s: s.finding.sort_key()))
+        )
         object.__setattr__(self, "release", MappingProxyType(dict(self.release)))
         if self.score is not None and not 0 <= self.score <= 100:
             raise ValueError("score must be between 0 and 100")
@@ -253,6 +272,7 @@ class Report:
             "score": self.score,
             "level": self.level.name if self.level is not None else None,
             "findings": [f.to_json() for f in self.findings],
+            "suppressed": [s.to_json() for s in self.suppressed],
         }
 
     @classmethod
@@ -271,4 +291,8 @@ class Report:
             release=get_obj(data, "release"),
             score=score,
             level=Severity.parse(level) if level is not None else None,
+            suppressed=tuple(
+                Suppressed.from_json(as_obj(s))
+                for s in (get_list(data, "suppressed") if "suppressed" in data else [])
+            ),
         )

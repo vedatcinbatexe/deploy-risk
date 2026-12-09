@@ -1,4 +1,4 @@
-# DeployRisk project configuration for the demo (consumed from roadmap step A9).
+# DeployRisk project configuration for the demo.
 # Paths are relative to this file.
 project: loyalty
 
@@ -25,7 +25,13 @@ environments:
     baseline_db: ${DEPLOYRISK_BASELINE_DSN}
     config: config/prod.env
 
-shadow_db: ${DEPLOYRISK_SHADOW_DSN}
+shadow_db:
+  dsn: ${DEPLOYRISK_SHADOW_DSN}
+  # pg_dump must match the prod server's major version. Without a local one, use the
+  # shadow container's: "docker exec -e PGPASSWORD deployrisk-pg-shadow pg_dump"
+  pg_dump: ${DEPLOYRISK_PG_DUMP:-pg_dump}
+  # prod as pg_dump reaches it, when that differs (inside docker: pg-prod:5432)
+  dump_source: ${DEPLOYRISK_DUMP_SOURCE_DSN:-}
 
 drift:
   max_hops: 2

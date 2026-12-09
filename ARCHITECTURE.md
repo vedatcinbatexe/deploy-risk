@@ -238,7 +238,15 @@ environments:
     db: ${DEPLOYRISK_PROD_DSN}
     baseline_db: ${DEPLOYRISK_BASELINE_DSN}   # optional
     config: config/prod.env
-shadow_db: ${DEPLOYRISK_SHADOW_DSN}
+shadow_db: ${DEPLOYRISK_SHADOW_DSN}     # or a mapping: dsn, pg_dump (command), dump_source
+drift:
+  max_hops: 2
+ignore:                                   # suppressed findings stay in the report, with the reason
+  - code: UNRELATED_DRIFT
+    subject: "reporting.*"
+    reason: reporting schema is owned by the BI team
+severity:                                 # per-code overrides
+  DATA_CHANGE: low
 ```
 ```
 deployrisk analyze --release-ref release/142 --sql-patch patches/release-142/ --fail-on high
@@ -352,5 +360,7 @@ deployrisk/
 | 2026-12-09 | Statement targets map to catalog keys by name: an unqualified name means `public`, and a routine target matches every overload (argument types as written can't be compared to catalog types without a parser). |
 | 2026-12-09 | UNTESTED_CODE needs a release commit that was never on test (by patch-id). A file where R ≠ T only because test has extra commits is drift (§4.3), not untested code. |
 | 2026-12-09 | Consistency classifies a failed statement by SQLSTATE, not by message text: messages are localized, codes aren't. A type change counts as destructive unless it's a known widening (larger integer, longer or unbounded varchar, wider numeric, anything → text). |
+| 2026-12-09 | The catalog always reads every non-system schema; `database.schemas` only tells which SQL strings in code are DB references. A patch can put objects in the wrong schema (`public.points_expiring`), and reading only the configured schemas would hide that. |
+| 2026-12-09 | The risk level is the highest severity; the 0–100 score is the sum of per-finding points held inside that level's band. The score never contradicts the level, and every point is traceable to a finding. Ignored findings stay in the report with their reason but don't count. |
 | 2026-12-09 | The drift graph is the union of T's and R's edges (code, DB, config) plus the code → DB links of both sides: a dependency that exists on either side can carry the risk. Objects already reported by Patch Verification, and the objects on those findings' paths, aren't drift again. |
 | 2026-12-09 | In the shadow, `BEGIN`/`COMMIT` and psql meta-commands in a patch are skipped (DeployRisk owns the transaction), and `CREATE/DROP INDEX CONCURRENTLY` is applied without `CONCURRENTLY` (same result on an empty shadow); both are recorded on the statement. |

@@ -130,7 +130,7 @@ A small **Next.js (App Router, TypeScript)** app, `loyalty-web`, on top of the s
 - CODE_DB_MISMATCH with a "found as" hint; CONFIG_MISSING (BLOCKER without a fallback, MEDIUM with one); DEPENDENCY_CHANGE for npm packages added, removed or on a new major.
 - Demo: good → G4 (DATA_CHANGE) and G10 (date-fns) only; flawed → F3a, F6, F10, F11, F13.
 
-### A9. Scoring, report, CLI ⬜
+### A9. Scoring, report, CLI ✅
 - `engine/scoring.py`: severity weights mapped to a 0–100 score and a level (`LOW`/`MEDIUM`/`HIGH`/`BLOCKER`). Each point is traceable to a finding.
 - Report renderers: **JSON** (stable, versioned schema), **Markdown** (also used for the PR comment), and **JUnit XML** for CI. Findings grouped by layer and check, with paths and diffs.
 - `deployrisk.yml` project config (ARCHITECTURE §6): environments, schemas, code root, ignore rules (with a required reason, for auditability), severity overrides.
@@ -144,7 +144,12 @@ A small **Next.js (App Router, TypeScript)** app, `loyalty-web`, on top of the s
   ```
 - DSN passwords come from env vars or `~/.pgpass`, and are never printed.
 
-**Done when:** the full end-to-end run on the demo, good and flawed, gives a report that matches `EXPECTED.md` exactly, and the exit code is correct for `--fail-on`.
+**Done when:** the full end-to-end run on the demo, good and flawed, gives a report that matches `EXPECTED.md` exactly, and the exit code is correct for `--fail-on`. ✅
+- `engine/scoring.py`: level = highest severity (INFO-only → LOW); score = sum of points (BLOCKER 40, HIGH 15, MEDIUM 5, LOW 2, INFO 0) held inside the level's band (LOW 0–24, MEDIUM 25–49, HIGH 50–79, BLOCKER 80–100). The JSON report lists each finding's points.
+- `engine/analysis.py` runs the three checks in order, applies severity overrides and ignore rules; ignored findings stay in the report with their reason, but don't count.
+- `project.py` reads `deployrisk.yml` with `${VAR}` / `${VAR:-default}`; `runner.py` builds the release from git, the databases, the shadow and the config files. The baseline can be a DSN or a JSON file from `deployrisk snapshot`.
+- `report/`: Markdown (summary, one table per check, diffs and commits in `<details>`), JSON (schema v1 + scoring), JUnit (a failure per finding at or above `--fail-on`).
+- `make demo` writes both demo reports. good → HIGH, 50/100, G1–G10; flawed → BLOCKER, 100/100, F1–F19 (22 findings). Exit codes 0/1/2.
 
 ### ✅ Milestone A: "Engine works"
 - The demo E2E test (code + DB + config) is green in CI and coverage of `engine/` is ≥ 80%.
