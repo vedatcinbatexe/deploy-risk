@@ -20,8 +20,8 @@ build/
 node_modules/
 .next/
 
-# Reports / local output
-reports/
+# Reports / local output (root only: demo/app has source folders named reports/)
+/reports/
 *.snapshot.json
 
 # OS / editors
