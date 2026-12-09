@@ -98,12 +98,15 @@ A small **Next.js (App Router, TypeScript)** app, `loyalty-web`, on top of the s
 - A5d `connectors/npm.py`: package.json sections plus package-lock v1/v2/v3 top-level versions.
 - Demo results: `env/test` has `api/points/route.ts → lib/points.ts → lib/tier.ts` and `lib/points.ts → loyalty.calc_points(bigint,numeric,text)`. The flawed release has the missing `./campaign-cap` import (F7), the untested grace-period commit (F8), the reverted INC-5521 (F9), the call to `loyalty.points_expiring` that the flawed shadow lacks (F10), and `POINTS_EXPIRY_GRACE_DAYS` read without a fallback (F11).
 
-### A6. Patch Verification ⬜
+### A6. Patch Verification ✅
 - `engine/checks/patch_verification.py`, using the rules in ARCHITECTURE §4.1.
 - DB: `PATCH_OBJECT_DIFFERS` (with a line diff), `PATCH_OBJECT_MISSING`, `PATCH_OBJECT_EXTRA`, `PATCH_WRONG_TARGET`.
-- Code: `UNTESTED_CODE` (with the responsible commits), `MISSING_MODULE`.
+- Code: `UNTESTED_CODE` (with the responsible commits), `MISSING_MODULE`, `PROD_CHANGE_REVERTED`.
 
-**Done when:** every Patch Verification row in `EXPECTED.md` is produced for the flawed release and the flawed patch, and nothing from this check for the good ones.
+**Done when:** every Patch Verification row in `EXPECTED.md` is produced for the flawed release and the flawed patch, and nothing from this check for the good ones. ✅
+- `engine/checks/inputs.py`: `DbRelease` / `CodeRelease` / `Release`: T, P, R (and B) snapshots, applied statements and commit lists as plain data. Release sets (R ≠ P plus every object a statement targets, failed ones included) and statement locations.
+- `engine/checks/patch_verification.py`: DIFFERS (normalized line diff, function header changes, "statement failed"), MISSING (through unresolved body references and edges), EXTRA, WRONG_TARGET (another schema, signature or name with the same definition), PROD_CHANGE_REVERTED for code and, with a baseline, for the DB; UNTESTED_CODE with the responsible commits; MISSING_MODULE with the left-out commit.
+- Demo: flawed → exactly F1, F2, F3b, F4, F5, F7, F8, F9 with file:line locations; good → nothing.
 
 ### A7. Combined graph + Drift Detection ⬜
 - `engine/graph.py`: one graph over code, DB and config objects, with typed edges.

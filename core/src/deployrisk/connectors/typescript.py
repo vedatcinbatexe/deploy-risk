@@ -429,7 +429,7 @@ class ImportResolver:
         return Resolution(ImportKind.UNRESOLVED, base)
 
     def _find(self, base: str) -> str | None:
-        for candidate in _candidates(base):
+        for candidate in candidate_paths(base):
             if candidate in self.files:
                 return candidate
         return None
@@ -458,7 +458,8 @@ def _match(pattern: str, spec: str) -> str | None:
     return None
 
 
-def _candidates(base: str) -> Iterator[str]:
+def candidate_paths(base: str) -> Iterator[str]:
+    """The files an extension-less import base can resolve to, in resolution order."""
     yield base
     stem, ext = posixpath.splitext(base)
     for replacement in _JS_TO_TS.get(ext, ()):  # ESM style: './x.js' written for 'x.ts'
