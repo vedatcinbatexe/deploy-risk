@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: core (lint, types, tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: core/pyproject.toml
+
+      - name: Install
+        run: make install PY=python
+
+      - name: Lint
+        run: make lint
+
+      - name: Type check
+        run: make typecheck
+
+      - name: Start databases and load demo dataset
+        run: |
+          make up
+          make seed
+
+      - name: Tests (unit + integration)
+        run: make test
+
+      - name: Stop databases
+        if: always()
+        run: docker compose down -v
+
+  docker:
+    name: core image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build core image
+        run: docker build -t deployrisk/core:ci core
+      - name: Smoke test
+        run: docker run --rm deployrisk/core:ci version

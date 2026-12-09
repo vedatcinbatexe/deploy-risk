@@ -1,0 +1,66 @@
+# DeployRisk developer commands. Run `make help`.
+SHELL := /bin/bash
+PY    ?= python3.12
+VENV  := .venv
+BIN   := $(VENV)/bin
+CORE  := core
+
+.DEFAULT_GOAL := help
+
+.PHONY: help
+help: ## Show this help
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
+
+# ---- setup ------------------------------------------------------------------
+$(BIN)/activate:
+	$(PY) -m venv $(VENV)
+	$(BIN)/pip install -q --upgrade pip
+
+.PHONY: install
+install: $(BIN)/activate ## Create .venv and install core with dev tools
+	$(BIN)/pip install -q -e '$(CORE)[dev]'
+
+# ---- docker stack -----------------------------------------------------------
+.PHONY: up
+up: ## Start pg-test, pg-prod and app-db, and wait until healthy
+	docker compose up -d --wait
+
+.PHONY: down
+down: ## Stop the stack (keep data)
+	docker compose down
+
+.PHONY: reset
+reset: ## Stop the stack and delete all database volumes
+	docker compose down -v
+
+.PHONY: seed
+seed: ## Load the demo dataset into pg-test, pg-prod and the prod baseline
+	./demo/seed.sh
+
+.PHONY: docker-build
+docker-build: ## Build the core CLI image
+	docker compose --profile tools build core
+
+# ---- quality ----------------------------------------------------------------
+.PHONY: lint
+lint: ## ruff lint + format check
+	cd $(CORE) && ../$(BIN)/ruff check . && ../$(BIN)/ruff format --check .
+
+.PHONY: fmt
+fmt: ## Auto-fix lint issues and format
+	cd $(CORE) && ../$(BIN)/ruff check --fix . && ../$(BIN)/ruff format .
+
+.PHONY: typecheck
+typecheck: ## mypy (strict)
+	cd $(CORE) && ../$(BIN)/mypy
+
+.PHONY: test
+test: ## Unit tests with coverage (integration tests skip if DBs are down)
+	cd $(CORE) && ../$(BIN)/pytest --cov --cov-report=term
+
+.PHONY: test-integration
+test-integration: ## Only the tests that need the docker databases
+	cd $(CORE) && ../$(BIN)/pytest -m integration
+
+.PHONY: check
+check: lint typecheck test ## Everything CI runs

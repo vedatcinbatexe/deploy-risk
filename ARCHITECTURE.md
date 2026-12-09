@@ -39,30 +39,55 @@ ObjectVersion  = { raw_text, normalized_text, hash(normalized), dependencies[], 
 
 **Normalization** makes the comparison meaningful rather than noisy. For SQL it means: lowercase keywords and unquoted identifiers (Postgres folds to lowercase), collapse whitespace, optionally strip comments, and canonicalize what `pg_get_functiondef` / `pg_get_viewdef` emit versus what a human writes (`CREATE OR REPLACE`, default `public` schema, `LANGUAGE`/volatility clause order, owner and grant noise). Function identity includes the argument types, since Postgres allows overloads. For code files, comparison is line-based after normalizing whitespace and line endings. Rules are configurable per project.
 
+### 2.1 Shadow database: how a patch becomes a snapshot
+Parsing a hand-written patch and comparing its text with what the catalog reports is fragile. For example, `pg_get_viewdef` rewrites `BETWEEN` into `>= AND <=`, adds aliases and casts, and reorders function header clauses. So DeployRisk **lets Postgres itself canonicalize the patch**:
+
+1. Copy prod's **schema** (no data) into a disposable **shadow database** (`pg_dump --schema-only` with the read-only role, then restore into the shadow).
+2. Apply the patch to the shadow, **one statement at a time, each in its own savepoint**. A failing statement becomes a finding, and the run continues.
+3. Snapshot the shadow through the same catalog connector as test and prod.
+
+Every comparison is now **catalog against catalog**, the same normal form on both sides. Function bodies (`prosrc`) are stored exactly as written, so those still go through normalization for comments, whitespace and keyword case. A light statement parser maps each shadow object back to the **file and line** in the patch, for evidence.
+
+- The shadow is a separate Postgres server that DeployRisk owns: `pg-shadow` in the compose stack, shipped in the on-prem package. It is **never** the customer's test or prod. Its major version must match prod's.
+- Every write DeployRisk does happens in the shadow. Customer environments are still only read.
+- Data statements (`INSERT`/`UPDATE`/`DELETE`) run against an empty shadow. They're checked for syntax and object references, and classified, but never compared.
+
+### 2.2 Baseline: telling test-side drift from prod-side drift
+`test ≠ prod` says that an object differs, but not **which side changed**. With an optional **baseline** (prod as of the last release), the direction is known:
+- `test ≠ baseline` and `prod = baseline`: changed on test.
+- `prod ≠ baseline`: changed on prod (a hotfix).
+
+The baseline can be a live database or a saved snapshot. The goal is for DeployRisk to save one automatically after each successful deployment, with `deployrisk snapshot` and later the app store. Without a baseline, drift is reported without a direction.
+
 ## 3. Checks (the deterministic engine)
 
-### 3.1 Patch Verification: `patch` vs `tested`
-- Parse the patch (SQL scripts and/or changed files) into object-level changes.
-- For each object in the patch, compare `normalized_text` against the same object in the **tested snapshot**.
-- Findings:
-  - `PATCH_OBJECT_DIFFERS`: content differs from the tested version, with a line diff attached.
-  - `PATCH_OBJECT_MISSING`: changed in test (relative to prod) but not in the patch, so it was probably forgotten.
-  - `PATCH_OBJECT_EXTRA`: in the patch but never changed or tested in test.
-  - `PATCH_WRONG_TARGET`: right content but the wrong schema, object name or function signature.
+Definitions used below: **T** = test snapshot, **P** = prod snapshot, **S** = shadow snapshot (prod + patch), **B** = baseline (optional). The **patch set** is the set of objects whose definition in S differs from P, i.e. what the patch actually changes.
 
-### 3.2 Environment Consistency: `patch` applied on `prod`
-- Simulate `prod + patch`, purely in memory.
-- Findings:
-  - `UNRESOLVED_DEPENDENCY`: the patch references an object, column or package that does not exist in prod after the patch.
-  - `SYNTAX_ERROR`: the script does not parse.
-  - `CONFIG_MISMATCH`: config keys the patch relies on are missing or different in prod.
-  - `DESTRUCTIVE_CHANGE`: DROP, TRUNCATE, column type narrowing and similar.
+### 3.1 Patch Verification: is the patch what was tested?
+Compare S with T for the objects in the patch set and their neighbours.
+- `PATCH_OBJECT_DIFFERS`: an object in the patch set exists in T, but S ≠ T. A line diff is attached.
+- `PATCH_OBJECT_MISSING`: an object that exists in T but not in P, that the patch doesn't create, and that a patch object **references**. The patch can't work in prod. (`UNRESOLVED_DEPENDENCY` for the same reference is folded into this finding.)
+- `PATCH_OBJECT_EXTRA`: the patch creates or changes an object that has no counterpart in T.
+- `PATCH_WRONG_TARGET`: an EXTRA object whose normalized definition matches a T object under another schema, name or signature (e.g. `public.f` vs `loyalty.f`). It replaces the EXTRA finding.
 
-### 3.3 Drift Detection: `test` vs `prod`, intersected with the patch
-- `drift = objects where test ≠ prod`, after excluding the patch's own changes.
-- Build the dependency graph and flag drift objects that the patch's objects **depend on or are depended on by**.
-- Finding: `INTERSECTING_DRIFT`: "PKG_A is in the patch and calls PKG_B; PKG_B differs between test and prod, so test behaviour may not reproduce in prod."
-- Drift that doesn't touch the patch is reported as low-severity info.
+> Why "missing" requires a reference: an object that differs between T and P but isn't in the patch could be a forgotten change **or** unreleased work-in-progress on test. Without a release manifest, the tool can't tell which. So unreferenced differences are reported as drift (§3.3), and only *referenced, non-existent* objects are definite `MISSING` findings.
+
+### 3.2 Environment Consistency: will it run on prod?
+This check comes from applying the patch to the shadow, plus static rules on the statements.
+- `SYNTAX_ERROR`: Postgres rejects a statement with a syntax error.
+- `UNRESOLVED_DEPENDENCY`: a statement fails because an object or column doesn't exist (e.g. a view referencing a missing column), **or** a PL/pgSQL body references something missing in S. PL/pgSQL doesn't check body references at create time, so those come from our body reference extraction (and `plpgsql_check` later).
+- `STATEMENT_FAILED`: any other error raised while applying a statement.
+- `DESTRUCTIVE_CHANGE`: `DROP TABLE/COLUMN/FUNCTION/VIEW/INDEX`, `TRUNCATE`, column type narrowing, `NOT NULL` added without a default, or `UPDATE`/`DELETE` without `WHERE`.
+- `SIGNATURE_CHANGE`: a function's argument types changed while callers still use the old signature.
+- `DATA_CHANGE` (INFO): a qualified data statement, listed so the reviewer sees it.
+- `CONFIG_MISMATCH` (post-MVP): config keys the patch relies on are missing or different in prod.
+
+### 3.3 Drift Detection: will prod behave like test did?
+- `drift = objects where S ≠ T`, excluding objects already reported by §3.1. In other words, what will still differ from test *after* the patch is deployed.
+- Build the dependency graph (from `pg_depend` plus body references) and look for drift objects within N hops (default 2) of a patch object, in either direction.
+- `INTERSECTING_DRIFT` (HIGH): "`calc_points` is in the patch and calls `get_tier_multiplier`; `get_tier_multiplier` differs between test and prod, so test results may not reproduce in prod." The dependency path is attached.
+- `PROD_ONLY_CHANGE` (MEDIUM, needs a baseline): the drift object changed on prod (`P ≠ B`) and test never had the change, e.g. a hotfix applied directly in prod. Test didn't exercise it.
+- `UNRELATED_DRIFT` (INFO): drift not connected to the patch.
 
 ### 3.4 Test Impact
 - Map the changed objects to their modules (for example by package, service or path prefix rules).
@@ -228,3 +253,7 @@ deployrisk/
 | 2026-12-09 | Integrations in the MVP: **GitHub (Actions + PR comment)** only. |
 | 2026-12-09 | Data: a generated **demo dataset** (test DB, prod DB, flawed patch). |
 | 2026-12-09 | `pglast` is excluded (GPL-3); use `sqlglot` (MIT). |
+| 2026-12-09 | **Shadow database** (§2.1): the patch is applied to a disposable copy of prod's schema, and every comparison is catalog against catalog. This replaces "in-memory simulation" and text-level comparison of patch files. |
+| 2026-12-09 | **Optional baseline** (§2.2): gives a direction to drift (test-side vs prod-side). The demo ships a `app_baseline` database. |
+| 2026-12-09 | `PATCH_OBJECT_MISSING` only for objects that are **referenced** by the patch and don't exist in prod. Other test-only differences are drift. |
+| 2026-12-09 | Python env with `venv` + `pip` and a standard `pyproject.toml` (hatchling); `uv` is optional, since it isn't installed on the dev machine. |

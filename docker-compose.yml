@@ -12,7 +12,8 @@
 # pg-test and pg-prod each get a read-only role `deployrisk_ro`, which is the
 # only account DeployRisk uses to read customer environments.
 #
-# Application services (api, worker, web) are added here as we build them.
+# The `core` CLI service is defined below (profile "tools"). api, worker and web are
+# added here as we build them.
 # Each one gets its own Dockerfile in its own directory (see ARCHITECTURE.md §10).
 
 name: deployrisk
@@ -66,6 +67,18 @@ services:
       - "${APP_DB_PORT:-54320}:5432"
     volumes:
       - app-db-data:/var/lib/postgresql/data
+
+  # DeployRisk CLI. Not started by `up`; run it on demand:
+  #   docker compose run --rm core ping --dsn postgresql://deployrisk_ro:deployrisk_ro@pg-test:5432/app
+  core:
+    build: ./core
+    image: deployrisk/core:dev
+    profiles: ["tools"]
+    depends_on:
+      pg-test: { condition: service_healthy }
+      pg-prod: { condition: service_healthy }
+    volumes:
+      - ./demo:/work/demo:ro
 
 volumes:
   pg-test-data:

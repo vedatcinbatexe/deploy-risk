@@ -13,38 +13,33 @@ Legend: ⬜ not started · 🟨 in progress · ✅ done
 
 The goal is for `deployrisk analyze` to compare a SQL patch folder against live test and prod Postgres databases and print a useful report.
 
-### A0. Project skeleton ⬜
-- Python 3.12 package `deployrisk` (src layout), `pyproject.toml`, `uv` for env and locking.
-- Tooling: `ruff` (lint and format), `mypy` (strict on `engine/`), `pytest` + `pytest-cov`.
-- `docker-compose.yml` with **three Postgres 16 containers**: `pg-test` on port 54321, `pg-prod` on 54322 and `app-db` on 54320. ✅ *(done ahead of A0)*
-- A read-only role `deployrisk_ro` created in pg-test and pg-prod (`docker/postgres/init/`). ✅
-- `core/Dockerfile`, so the CLI runs as `docker compose run --rm core analyze ...`, added to the compose file.
-- A `Makefile` or `justfile`: `up`, `down`, `seed`, `test`, `lint`.
-- GitHub Actions CI: lint, type-check and tests on every push.
+### A0. Project skeleton ✅
+- Python 3.12 package `deployrisk` in `core/` (src layout), `pyproject.toml` (hatchling), `venv` + `pip` via `make install`.
+- Tooling: `ruff` (lint and format), `mypy --strict`, `pytest` + `pytest-cov`.
+- `docker-compose.yml` with **three Postgres 16 containers**: `pg-test` on port 54321, `pg-prod` on 54322 and `app-db` on 54320.
+- A read-only role `deployrisk_ro` in pg-test and pg-prod (`docker/postgres/init/`).
+- `core/Dockerfile` (multi-stage, non-root) and a `core` compose service (profile `tools`): `docker compose run --rm core ping --dsn …`.
+- `Makefile`: `install`, `up`, `down`, `reset`, `seed`, `lint`, `fmt`, `typecheck`, `test`, `test-integration`, `check`, `docker-build`.
+- GitHub Actions CI: lint, type-check, then unit and integration tests against the seeded databases, plus an image build with a smoke test.
+- First CLI commands: `deployrisk version` and `deployrisk ping --dsn` (connects read-only, reports the session mode, and warns if the role can write).
 - README with a quickstart.
 
-**Done when:** `make up && make test` passes locally and in CI, with an empty placeholder test suite.
+**Done when:** `make up && make check` passes. ✅ (12 tests, 97% coverage)
 
-### A1. Demo dataset ⬜
-A synthetic **loyalty/payments** domain (members, accounts, transactions, point rules, campaigns) in PL/pgSQL-heavy style: business logic lives in functions, procedures, triggers and views.
-- `demo/base/`: the schema shared by both environments (the "last release").
-- `demo/test_only/`: changes applied **only to test**:
-  - the feature being released (it should go into the patch);
-  - an **unrelated in-progress change** (drift, and it overlaps the patch through a function call);
-  - an unrelated change that doesn't overlap (harmless drift).
-- `demo/prod_only/`: a hotfix that was applied **only to prod** (reverse drift).
-- `demo/patches/good/`: a correct patch.
-- `demo/patches/flawed/`: a patch with deliberate mistakes:
-  - one function body that differs from the tested version (a forgotten last-minute fix);
-  - one changed object missing from the patch;
-  - one extra object that was never tested;
-  - one object created in the wrong schema;
-  - a `DROP COLUMN` (destructive change);
-  - a reference to an object that doesn't exist in prod.
-- `demo/EXPECTED.md` lists every seeded problem and the finding code we expect for it. **This is our acceptance test.**
-- `make seed` loads base plus the env-specific changes into each container.
+### A1. Demo dataset ✅
+A synthetic **loyalty** domain (tiers, members, accounts, transactions, point rules, campaigns) in PL/pgSQL-heavy style: business logic lives in functions, procedures, triggers and views. The full story and expected findings are in [demo/EXPECTED.md](demo/EXPECTED.md).
+- `demo/base/`: the last released schema, shared by every environment.
+- `demo/test_changes/`: applied **only to test**:
+  - `10_release_campaign_cap.sql`: RELEASE-142, the feature being shipped;
+  - `20_wip_tier_promo.sql`: unreleased WIP that `calc_points` calls, giving **intersecting drift**;
+  - `30_wip_reporting.sql`: unreleased WIP that isn't connected to the patch, giving **unrelated drift**.
+- `demo/prod_changes/10_hotfix_negative_amount.sql`: a hotfix applied **only to prod**.
+- `pg-prod/app_baseline`: prod as of the last release (base only), which gives drift a direction.
+- `demo/patches/good/`: RELEASE-142, hand-written in a different style (case, indentation, comments, dollar tags).
+- `demo/patches/flawed/`: a body that differs from test, a helper missing from the patch, a view referencing a non-existent column, an object in the wrong schema, an extra untested procedure, and an `UPDATE` without `WHERE`.
+- `make seed` rebuilds all three databases from scratch and can be run any number of times.
 
-**Done when:** `make seed` builds both DBs from scratch, and a manual `psql` diff shows the intended drift.
+**Done when:** `make seed` builds the DBs from scratch, and the drift is the intended one. ✅ Guarded by `tests/integration/test_demo_dataset.py`. Both patches were also applied to a scratch copy of prod and compared with test at catalog level, and the results match `EXPECTED.md`.
 
 ### A2. Snapshot model ⬜
 - `engine/model.py`: `ObjectKey(kind, schema, name, signature)`, `ObjectVersion`, `Snapshot`, `Finding`, `Severity`, `Report`.
@@ -66,41 +61,44 @@ A synthetic **loyalty/payments** domain (members, accounts, transactions, point 
   - Reads through `pg_catalog`: schemas, tables, columns, constraints, indexes, views (`pg_get_viewdef`), matviews, functions and procedures (`pg_get_functiondef`), triggers (`pg_get_triggerdef`), sequences, enum and composite types.
   - Schema include/exclude filters (system schemas are excluded by default).
   - Opens a `READ ONLY` transaction, refuses to run otherwise, and logs a warning if the role has write privileges.
-- **A4b: Patch-folder connector** (`connectors/patch.py`):
+- **A4b: Patch-folder reader** (`connectors/patch.py`):
   - Accepts a folder or `.zip`. Runs scripts in lexical order, or in the order given by an optional `manifest.txt`.
   - Splits statements correctly (dollar quotes, `$tag$`, comments, `;` inside strings).
-  - Classifies each statement: CREATE/REPLACE (gives an object version), ALTER (gives an object change), DROP, DML (data fix: reported, not compared), and unknown (warning).
-  - Records the source file and line for each object, for evidence.
+  - Classifies each statement (CREATE/REPLACE, ALTER, DROP, DML, other) and records the target object, **file and line**, for evidence and for the static rules.
+- **A4c: Shadow database** (`connectors/shadow.py`, ARCHITECTURE §2.1):
+  - A `pg-shadow` service in docker-compose (Postgres 16, `tmpfs`, not reachable by customer credentials). The core image gets `postgresql-client` for `pg_dump`.
+  - Copy prod's schema into a fresh shadow DB with `pg_dump --schema-only` (read-only role), then restore.
+  - Apply the patch statement by statement in savepoints, collecting errors with file and line, then snapshot the shadow with the catalog connector. Drop the shadow DB afterwards.
 
-**Done when:** connector tests run against the docker DBs (Testcontainers in CI), and the catalog snapshot of `pg-test` matches the demo dataset's object list.
+**Done when:** connector tests run against the docker DBs, the catalog snapshot of `pg-test` matches the demo dataset's object list, and applying `patches/flawed` to the shadow reports exactly one failing statement (`03_views.sql`).
 
 ### A5. Patch Verification check ⬜
 - `engine/checks/patch_verification.py`
-- Input: the patch snapshot, the test snapshot and the prod snapshot.
-- "Changed in test" is defined as `test ≠ prod` for an object. This is the release candidate set.
-- Findings: `PATCH_OBJECT_DIFFERS` (with a unified diff and line numbers), `PATCH_OBJECT_MISSING`, `PATCH_OBJECT_EXTRA`, `PATCH_WRONG_TARGET` (fuzzy match on name or body across schemas and signatures).
-- Applying ALTER statements: build the "post-patch" version of a table by applying ALTERs to the prod version, then compare it with test.
+- Input: T (test), P (prod), S (shadow = prod + patch). The patch set is the set of objects where S ≠ P.
+- Findings and their exact rules are in ARCHITECTURE §3.1: `PATCH_OBJECT_DIFFERS` (with a unified diff and line numbers), `PATCH_OBJECT_MISSING` (referenced and non-existent in prod), `PATCH_OBJECT_EXTRA`, `PATCH_WRONG_TARGET` (an EXTRA object matching a T object under another schema, name or signature).
+- Tables need no special ALTER handling: the shadow already holds the post-patch table, so columns and constraints are compared directly.
 
-**Done when:** the flawed demo patch produces exactly the A5-related findings listed in `EXPECTED.md`, and the good patch produces none.
+**Done when:** the flawed demo patch produces exactly F1, F2, F4 and F5 from `EXPECTED.md`, and the good patch produces none.
 
 ### A6. Dependency graph + Drift Detection ⬜
 - `engine/deps.py`: a graph with edges from `pg_depend` and `pg_rewrite` (views, FKs, triggers → functions) **plus** references parsed from PL/pgSQL bodies (calls, table reads and writes).
-- `engine/checks/drift.py`: drift is the set of objects where test ≠ prod, minus objects covered by the patch.
+- `engine/checks/drift.py`: drift is the set of objects where S ≠ T, minus objects already reported by Patch Verification.
   - `INTERSECTING_DRIFT` (HIGH): a drift object is within N hops of a patch object (default N = 2), with the dependency path shown as evidence.
+  - `PROD_ONLY_CHANGE` (MEDIUM): with a baseline (`--baseline` DSN or snapshot), a drift object that changed on prod (P ≠ B), e.g. a hotfix that test never had.
   - `UNRELATED_DRIFT` (INFO).
-  - `PROD_ONLY_CHANGE` (MEDIUM): a prod hotfix that the patch would overwrite, or that test doesn't have.
 
-**Done when:** the demo's overlapping in-progress change is flagged HIGH with the correct path, the non-overlapping one is INFO, and the prod hotfix is detected.
+**Done when:** D1, D2 and D3 from `EXPECTED.md` are reported with the right codes and paths, both with and without a baseline.
 
 ### A7. Environment Consistency check ⬜
-- `engine/checks/consistency.py`: simulate `prod + patch` in memory.
-  - `SYNTAX_ERROR`: a statement sqlglot cannot parse that isn't a recognized PL/pgSQL body.
-  - `UNRESOLVED_DEPENDENCY`: a reference to an object or column that doesn't exist after the patch, with the source file and line.
-  - `DESTRUCTIVE_CHANGE`: `DROP TABLE/COLUMN/FUNCTION`, `TRUNCATE`, column type narrowing, `NOT NULL` added without a default, unqualified DELETE or UPDATE.
+- `engine/checks/consistency.py`: built on the shadow apply results (A4c) plus static rules on the statements (ARCHITECTURE §3.2).
+  - `SYNTAX_ERROR` and `STATEMENT_FAILED`: statements Postgres rejected in the shadow, with file and line.
+  - `UNRESOLVED_DEPENDENCY`: failed statements caused by missing objects or columns, plus missing references found in PL/pgSQL bodies (folded into `PATCH_OBJECT_MISSING` when that already explains it).
+  - `DESTRUCTIVE_CHANGE`: `DROP TABLE/COLUMN/FUNCTION/VIEW/INDEX`, `TRUNCATE`, column type narrowing, `NOT NULL` added without a default, unqualified DELETE or UPDATE.
   - `SIGNATURE_CHANGE`: function argument types changed while callers still use the old signature.
-- An optional `--dry-run-on <dsn>` mode runs the patch inside `BEGIN … ROLLBACK` on a **disposable** database (never prod) for real compile validation. It ships later behind a flag.
+  - `DATA_CHANGE` (INFO): qualified data statements.
+- Later, behind a flag: the `plpgsql_check` extension in the shadow image, for deeper body validation.
 
-**Done when:** every A7 item in `EXPECTED.md` is detected, with no false positives on the good patch.
+**Done when:** F3, F6 and G2 from `EXPECTED.md` are detected, with no other consistency findings on the good patch.
 
 ### A8. Scoring, report, CLI ⬜
 - `engine/scoring.py`: severity weights mapped to a 0–100 score and a level (`LOW`/`MEDIUM`/`HIGH`/`BLOCKER`). Each point is traceable to a finding.
@@ -110,6 +108,8 @@ A synthetic **loyalty/payments** domain (members, accounts, transactions, point 
   deployrisk analyze --patch ./patches/flawed \
       --test  "postgresql://deployrisk_ro@localhost:54321/app" \
       --prod  "postgresql://deployrisk_ro@localhost:54322/app" \
+      --baseline "postgresql://deployrisk_ro@localhost:54322/app_baseline" \
+      --shadow "postgresql://postgres@localhost:54323/postgres" \
       --format md --out report.md --fail-on high
   deployrisk snapshot --dsn ... --out prod.json      # offline capture
   deployrisk analyze --test-snapshot test.json --prod-snapshot prod.json ...
