@@ -58,3 +58,7 @@ Exit codes: `0` below `--fail-on`, `1` at or above it, `2` when an input can't b
 ## Safety
 
 DeployRisk only reads customer environments. It connects to databases with a read-only role, and every session is forced read-only. Only schema and source metadata is read, never data rows. Repositories are read from a local clone, and config values are hashed, never stored or shown.
+
+## License
+
+[MIT](LICENSE)
