@@ -1,0 +1,64 @@
+# DeployRisk on every pull request.
+#
+# In this demo the test and prod databases are simulated: the job starts them from
+# the DeployRisk repository (docker compose + demo seed). In a real project the
+# DSNs would point at your environments, kept in secrets.
+name: DeployRisk
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write  # the report comment
+
+jobs:
+  deployrisk:
+    runs-on: ubuntu-latest
+    env:
+      DEPLOYRISK_TEST_DSN: postgresql://deployrisk_ro:deployrisk_ro@localhost:54321/app
+      DEPLOYRISK_PROD_DSN: postgresql://deployrisk_ro:deployrisk_ro@localhost:54322/app
+      DEPLOYRISK_BASELINE_DSN: postgresql://deployrisk_ro:deployrisk_ro@localhost:54322/app_baseline
+      DEPLOYRISK_SHADOW_DSN: postgresql://deployrisk_shadow:deployrisk_shadow@localhost:54323/postgres
+      DEPLOYRISK_PG_DUMP: docker exec -e PGPASSWORD deployrisk-pg-shadow pg_dump
+      DEPLOYRISK_DUMP_SOURCE_DSN: postgresql://deployrisk_ro:deployrisk_ro@pg-prod:5432/app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # env/test and env/prod
+
+      - name: Get the simulated environments
+        uses: actions/checkout@v4
+        with:
+          repository: vedatcinbatexe/deploy-risk
+          path: _deployrisk
+
+      - name: Start the test and prod databases
+        working-directory: _deployrisk
+        run: |
+          docker compose up -d --wait pg-test pg-prod pg-shadow
+          ./demo/seed.sh
+
+      - name: Pick the SQL patch of this release
+        id: patch
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          scenario=good
+          [[ "$HEAD_REF" == *flawed* ]] && scenario=flawed
+          echo "path=_deployrisk/demo/patches/$scenario" >> "$GITHUB_OUTPUT"
+
+      - name: DeployRisk
+        uses: vedatcinbatexe/deploy-risk@main
+        with:
+          config: deployrisk.yml
+          sql-patch: ${{ steps.patch.outputs.path }}
+          fail-on: blocker
+          warn-on: high
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployrisk-report
+          path: deployrisk-report/
