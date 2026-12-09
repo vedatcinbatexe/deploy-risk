@@ -1,0 +1,73 @@
+# DeployRisk local development stack.
+#
+#   docker compose up -d          # start the databases
+#   docker compose ps             # wait until all are "healthy"
+#   docker compose down -v        # stop and wipe all data
+#
+# Services
+#   pg-test  : simulated customer TEST environment   (localhost:54321)
+#   pg-prod  : simulated customer PROD environment   (localhost:54322)
+#   app-db   : DeployRisk's own store (runs, findings) (localhost:54320), used from Phase B
+#
+# pg-test and pg-prod each get a read-only role `deployrisk_ro`, which is the
+# only account DeployRisk uses to read customer environments.
+#
+# Application services (api, worker, web) are added here as we build them.
+# Each one gets its own Dockerfile in its own directory (see ARCHITECTURE.md §10).
+
+name: deployrisk
+
+x-postgres: &postgres
+  image: postgres:16-alpine
+  restart: unless-stopped
+  environment: &pg-env
+    POSTGRES_USER: ${PG_ADMIN_USER:-postgres}
+    POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:-postgres}
+    POSTGRES_DB: ${PG_DB:-app}
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+    interval: 5s
+    timeout: 3s
+    retries: 20
+
+services:
+  pg-test:
+    <<: *postgres
+    container_name: deployrisk-pg-test
+    environment:
+      <<: *pg-env
+      DEPLOYRISK_RO_PASSWORD: ${DEPLOYRISK_RO_PASSWORD:-deployrisk_ro}
+    ports:
+      - "${PG_TEST_PORT:-54321}:5432"
+    volumes:
+      - pg-test-data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+
+  pg-prod:
+    <<: *postgres
+    container_name: deployrisk-pg-prod
+    environment:
+      <<: *pg-env
+      DEPLOYRISK_RO_PASSWORD: ${DEPLOYRISK_RO_PASSWORD:-deployrisk_ro}
+    ports:
+      - "${PG_PROD_PORT:-54322}:5432"
+    volumes:
+      - pg-prod-data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+
+  app-db:
+    <<: *postgres
+    container_name: deployrisk-app-db
+    environment:
+      POSTGRES_USER: ${APP_DB_USER:-deployrisk}
+      POSTGRES_PASSWORD: ${APP_DB_PASSWORD:-deployrisk}
+      POSTGRES_DB: ${APP_DB_NAME:-deployrisk}
+    ports:
+      - "${APP_DB_PORT:-54320}:5432"
+    volumes:
+      - app-db-data:/var/lib/postgresql/data
+
+volumes:
+  pg-test-data:
+  pg-prod-data:
+  app-db-data:
