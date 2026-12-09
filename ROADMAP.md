@@ -85,13 +85,18 @@ A small **Next.js (App Router, TypeScript)** app, `loyalty-web`, on top of the s
 - A4c `connectors/shadow.py` + `pg-shadow` service (tmpfs, :54323): `pg_dump --schema-only` with the password passed through the environment and redacted from errors; version check; throw-away database per run, always dropped; savepoint per statement with SQLSTATE and the patch line of the error.
 - Demo results: the good patch applies 7/7, and its shadow differs from test only by the two WIP objects and the prod hotfix. The flawed patch fails once (`03_views.sql:5`, 42703 `c.bonus_cap`); its shadow shows `public.points_expiring`, the extra `purge_expired_points`, the missing `campaign_bonus`, and `calc_points` with an unresolved call to it.
 
-### A5. Code and config connectors ⬜
+### A5. Code and config connectors ✅
 - **A5a: Git** (`connectors/git.py`): file tree and blob hashes at a ref; `rev-list` between refs (commits on each side); changed files per commit; works on a local clone; refuses to write.
 - **A5b: TS/JS import graph** (`connectors/typescript.py`): `tree-sitter` parsing of `.ts/.tsx/.js/.jsx/.mjs/.cjs`; resolves relative imports, `tsconfig.json` `paths` (`@/…`), `index` files and extensions; marks external packages; extracts **code→DB** references (`schema.object` in SQL strings and template literals, `.rpc('name')`) and **code→config** references (`process.env.X`, `import.meta.env.X`).
 - **A5c: Config** (`connectors/config.py`): `.env`, JSON and YAML flattened to keys; values hashed, never stored.
 - **A5d: npm dependencies** (`connectors/npm.py`): `package.json` plus `package-lock.json` (pnpm and yarn later): direct dependencies and resolved versions.
 
-**Done when:** on the demo repo, the `env/test` snapshot has the expected import edges (e.g. `app/api/points/route.ts → lib/points.ts → lib/tier.ts`), code→DB edges (`lib/points.ts → loyalty.calc_points`) and code→config edges.
+**Done when:** on the demo repo, the `env/test` snapshot has the expected import edges (e.g. `app/api/points/route.ts → lib/points.ts → lib/tier.ts`), code→DB edges (`lib/points.ts → loyalty.calc_points`) and code→config edges. ✅
+- A5a `connectors/git.py`: trees and blob contents (one `cat-file --batch`), commits between refs with changed files and stable patch-ids, `unmatched()` for "never on test" with cherry-picks counted as tested. Read-only plumbing only; user/system git config ignored.
+- A5b `connectors/typescript.py` + `connectors/code.py`: tree-sitter (TS, TSX, JS); imports of every form, including `import type`; resolution with tsconfig `baseUrl`/`paths`/`extends`, extensions, `index` files and `.js`→`.ts`; npm packages and Node built-ins. Code→DB references stay on the file and are resolved against a DB snapshot by `link_code_to_db` (every overload; unresolved ones are listed). Config reads record whether the code has a fallback.
+- A5c `connectors/config.py`: `.env` (export, quotes, multi-line, comments), JSON and YAML flattened to dotted keys; values only as per-run HMAC digests; `env_specific` globs marked.
+- A5d `connectors/npm.py`: package.json sections plus package-lock v1/v2/v3 top-level versions.
+- Demo results: `env/test` has `api/points/route.ts → lib/points.ts → lib/tier.ts` and `lib/points.ts → loyalty.calc_points(bigint,numeric,text)`. The flawed release has the missing `./campaign-cap` import (F7), the untested grace-period commit (F8), the reverted INC-5521 (F9), the call to `loyalty.points_expiring` that the flawed shadow lacks (F10), and `POINTS_EXPIRY_GRACE_DAYS` read without a fallback (F11).
 
 ### A6. Patch Verification ⬜
 - `engine/checks/patch_verification.py`, using the rules in ARCHITECTURE §4.1.

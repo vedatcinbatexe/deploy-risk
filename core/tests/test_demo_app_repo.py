@@ -35,8 +35,8 @@ def _subjects(repo: Path, *rev: str) -> list[str]:
 
 
 @pytest.fixture(scope="module")
-def repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return _build(tmp_path_factory.mktemp("demo") / "loyalty-web")
+def repo(demo_repo: Path) -> Path:
+    return demo_repo
 
 
 def test_branches_and_tag(repo: Path) -> None:

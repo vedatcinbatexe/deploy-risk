@@ -13,6 +13,10 @@ authors = [{ name = "Vedat Cinbat" }, { name = "Şeyma Akçakaya" }]
 dependencies = [
     "psycopg[binary]>=3.2",
     "typer>=0.12",
+    "pyyaml>=6.0",                      # YAML config files (MIT)
+    "tree-sitter>=0.23",                # TS/JS parsing (MIT)
+    "tree-sitter-typescript>=0.23",     # (MIT)
+    "tree-sitter-javascript>=0.23",     # (MIT)
 ]
 
 [project.optional-dependencies]
@@ -49,6 +53,10 @@ ignore = []
 python_version = "3.12"
 strict = true
 files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["yaml", "tree_sitter_typescript", "tree_sitter_javascript"]
+ignore_missing_imports = true
 
 # --- pytest -----------------------------------------------------------------
 [tool.pytest.ini_options]
