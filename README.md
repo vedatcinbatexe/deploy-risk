@@ -16,7 +16,7 @@ Requirements: Docker, Python 3.12, make.
 
 ```bash
 make install        # .venv with the core package and dev tools
-make up             # pg-test :54321, pg-prod :54322, app-db :54320
+make up             # pg-test :54321, pg-prod :54322, pg-shadow :54323, app-db :54320
 make seed           # load the demo databases and build the demo app repo
 make check          # lint + type check + tests
 ```

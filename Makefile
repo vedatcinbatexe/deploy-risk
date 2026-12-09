@@ -22,7 +22,7 @@ install: $(BIN)/activate ## Create .venv and install core with dev tools
 
 # ---- docker stack -----------------------------------------------------------
 .PHONY: up
-up: ## Start pg-test, pg-prod and app-db, and wait until healthy
+up: ## Start pg-test, pg-prod, pg-shadow and app-db, and wait until healthy
 	docker compose up -d --wait
 
 .PHONY: down

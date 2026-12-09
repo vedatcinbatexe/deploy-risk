@@ -41,6 +41,8 @@ ignore = []
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S603", "S607"]  # assert and calling git/bash are fine in tests
+# catalog queries are assembled from constant fragments only; all values are bound parameters
+"src/deployrisk/connectors/postgres_catalog.py" = ["S608"]
 
 # --- mypy -------------------------------------------------------------------
 [tool.mypy]

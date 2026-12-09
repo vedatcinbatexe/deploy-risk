@@ -8,6 +8,9 @@
 #   pg-test  : simulated customer TEST environment   (localhost:54321)
 #   pg-prod  : simulated customer PROD environment   (localhost:54322)
 #   app-db   : DeployRisk's own store (runs, findings) (localhost:54320), used from Phase B
+#   pg-shadow: DeployRisk's scratch server (localhost:54323). Each analysis creates a
+#              throw-away database here: prod's schema + the patch. Data lives in tmpfs.
+#              It's the only server DeployRisk writes to; it's never a customer database.
 #
 # pg-test and pg-prod each get a read-only role `deployrisk_ro`, which is the
 # only account DeployRisk uses to read customer environments.
@@ -68,6 +71,18 @@ services:
     volumes:
       - app-db-data:/var/lib/postgresql/data
 
+  pg-shadow:
+    <<: *postgres
+    container_name: deployrisk-pg-shadow
+    environment:
+      POSTGRES_USER: ${SHADOW_USER:-deployrisk_shadow}
+      POSTGRES_PASSWORD: ${SHADOW_PASSWORD:-deployrisk_shadow}
+      POSTGRES_DB: postgres
+    ports:
+      - "${PG_SHADOW_PORT:-54323}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+
   # DeployRisk CLI. Not started by `up`; run it on demand:
   #   docker compose run --rm core ping --dsn postgresql://deployrisk_ro:deployrisk_ro@pg-test:5432/app
   core:
@@ -77,6 +92,9 @@ services:
     depends_on:
       pg-test: { condition: service_healthy }
       pg-prod: { condition: service_healthy }
+      pg-shadow: { condition: service_healthy }
+    environment:
+      DEPLOYRISK_SHADOW_DSN: postgresql://${SHADOW_USER:-deployrisk_shadow}:${SHADOW_PASSWORD:-deployrisk_shadow}@pg-shadow:5432/postgres
     volumes:
       - ./demo:/work/demo:ro
 

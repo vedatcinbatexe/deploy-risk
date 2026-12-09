@@ -74,12 +74,16 @@ A small **Next.js (App Router, TypeScript)** app, `loyalty-web`, on top of the s
 - 36 golden pairs (24 same, 12 different), plus rendering, option and diff tests. The demo checks: the good `campaign_bonus` differs in text but normalizes to the tested one, and the flawed `calc_points` diff is exactly the missing `ORDER BY` line, at its original line number.
 - Integration test: `pg_proc.prosrc` is byte-identical to the text between the dollar quotes, and the comparisons hold against the live catalog.
 
-### A4. Database connectors ⬜
+### A4. Database connectors ✅
 - **A4a: Postgres catalog** (`connectors/postgres.py`): reads every DB kind from A2 through `pg_catalog`; schema include/exclude filters; read-only session (done in A0); **edges** from `pg_depend`/`pg_rewrite` plus references extracted from PL/pgSQL bodies.
 - **A4b: SQL patch reader** (`connectors/sql_patch.py`): folder or `.zip`, lexical order or `manifest.txt`; a statement splitter that handles dollar quotes, comments and `;` in strings; classifies each statement (CREATE/REPLACE, ALTER, DROP, DML, other) with its target object, file and line.
 - **A4c: Shadow database** (`connectors/shadow.py`): a `pg-shadow` compose service (Postgres 16, `tmpfs`); `pg_dump --schema-only` from prod with the read-only role; apply the patch statement by statement in savepoints, collecting errors with file and line; snapshot it; drop it. The core image gets `postgresql-client`.
 
-**Done when:** the `pg-test` snapshot matches the demo's object list and expected edges (e.g. `calc_points → get_tier_multiplier`), and applying `patches/flawed` to the shadow reports exactly one failing statement (`03_views.sql`).
+**Done when:** the `pg-test` snapshot matches the demo's object list and expected edges (e.g. `calc_points → get_tier_multiplier`), and applying `patches/flawed` to the shadow reports exactly one failing statement (`03_views.sql`). ✅
+- A4a `connectors/postgres_catalog.py`: schemas, tables (unlogged, partitioned), columns (identity, generated, collation), constraints, indexes, views, materialized views, sequences, enum/composite/domain types, functions and procedures (header + normalized body), triggers. Edges: FKs, view dependencies, triggers, and calls/reads/writes from function bodies; unresolved body references kept on the routine.
+- A4b `sql/statements.py` + `connectors/sql_patch.py`: splitter (strings, comments, dollar quotes, `BEGIN ATOMIC`, psql meta-commands); classification (create/replace/alter/drop/data/transaction/session/other, targets, `UPDATE`/`DELETE` with or without `WHERE`); folder, zip (with or without a top folder), single file, `manifest.txt`; UTF-8 with BOM and CRLF; size limit.
+- A4c `connectors/shadow.py` + `pg-shadow` service (tmpfs, :54323): `pg_dump --schema-only` with the password passed through the environment and redacted from errors; version check; throw-away database per run, always dropped; savepoint per statement with SQLSTATE and the patch line of the error.
+- Demo results: the good patch applies 7/7, and its shadow differs from test only by the two WIP objects and the prod hotfix. The flawed patch fails once (`03_views.sql:5`, 42703 `c.bonus_cap`); its shadow shows `public.points_expiring`, the extra `purge_expired_points`, the missing `campaign_bonus`, and `calc_points` with an unresolved call to it.
 
 ### A5. Code and config connectors ⬜
 - **A5a: Git** (`connectors/git.py`): file tree and blob hashes at a ref; `rev-list` between refs (commits on each side); changed files per commit; works on a local clone; refuses to write.

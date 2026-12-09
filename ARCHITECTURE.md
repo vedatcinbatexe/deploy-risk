@@ -297,7 +297,7 @@ A monorepo. **Each deployable component has its own directory and its own `Docke
 
 ```
 deployrisk/
-  docker-compose.yml        # local stack: pg-test, pg-prod, app-db (+ pg-shadow, core, api, worker, web as they're built)
+  docker-compose.yml        # local stack: pg-test, pg-prod, pg-shadow, app-db, core (+ api, worker, web as they're built)
   .env.example              # compose overrides; copy to .env (git-ignored)
   docker/postgres/init/     # init scripts for pg-test / pg-prod (read-only role)
   core/                     # Python package `deployrisk`: engine, connectors, CLI     → Dockerfile
@@ -343,3 +343,7 @@ deployrisk/
 | 2026-12-09 | Finding codes, their check and default severity live in one registry (`FINDING_SPECS`); a test keeps ARCHITECTURE §4 and `demo/EXPECTED.md` in sync with it. |
 | 2026-12-09 | Function bodies are compared **token by token** after normalization (comments, whitespace, line breaks and keyword/identifier case removed; literals, capitalised quoted identifiers and numbers kept). Line breaks don't affect equality; diffs still point at original line numbers. Type aliases (`int`/`integer`) and number formats (`1.0`/`1.00`) are deliberately **not** normalized. |
 | 2026-12-09 | Our own SQL tokenizer (`deployrisk.sql.tokenizer`) instead of a parser library: it's shared by normalization, the statement splitter and body reference extraction, and it never fails on odd input. |
+| 2026-12-09 | Catalog object versions are built from Postgres's own canonical output (`pg_get_viewdef`, `pg_get_constraintdef`, `format_type` …), so differently written scripts that create the same schema give the same hashes. Column order is metadata, not part of the version. Extension-owned objects are skipped. |
+| 2026-12-09 | `pg_depend` doesn't see inside function bodies, so DB edges from routines come from a token scan of the body (calls, reads, writes). Schema-qualified references that resolve to nothing are kept on the routine as `unresolved`: the evidence for PATCH_OBJECT_MISSING / UNRESOLVED_DEPENDENCY. Dynamic SQL (`EXECUTE '…'`) is not analyzed. |
+| 2026-12-09 | The prod schema dump is replayed into the shadow by our own statement splitter, so no `psql` is needed (psql meta-commands like `\restrict` are skipped). `pg_dump` comes from the PostgreSQL apt repo in the core image (Debian's is too old). Its command is configurable, e.g. the one inside the `pg-shadow` container. |
+| 2026-12-09 | In the shadow, `BEGIN`/`COMMIT` and psql meta-commands in a patch are skipped (DeployRisk owns the transaction), and `CREATE/DROP INDEX CONCURRENTLY` is applied without `CONCURRENTLY` (same result on an empty shadow); both are recorded on the statement. |

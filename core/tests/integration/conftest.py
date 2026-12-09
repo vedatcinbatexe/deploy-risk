@@ -8,12 +8,15 @@ They are skipped automatically when the databases are not reachable.
 from __future__ import annotations
 
 import os
+import shlex
+import shutil
 from collections.abc import Iterator
 
 import psycopg
 import pytest
 
 from deployrisk.connectors.postgres import connect_readonly
+from deployrisk.connectors.shadow import ShadowConfig
 
 RO = "deployrisk_ro:deployrisk_ro"
 TEST_DSN = os.environ.get("DEPLOYRISK_TEST_DSN", f"postgresql://{RO}@localhost:54321/app")
@@ -30,19 +33,56 @@ def _connect(dsn: str) -> psycopg.Connection[tuple[object, ...]]:
         pytest.skip(f"database not reachable ({exc.__class__.__name__}); run `make up seed`")
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def test_db() -> Iterator[psycopg.Connection[tuple[object, ...]]]:
     with _connect(TEST_DSN) as conn:
         yield conn
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def prod_db() -> Iterator[psycopg.Connection[tuple[object, ...]]]:
     with _connect(PROD_DSN) as conn:
         yield conn
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def baseline_db() -> Iterator[psycopg.Connection[tuple[object, ...]]]:
     with _connect(BASELINE_DSN) as conn:
         yield conn
+
+
+# --- shadow -------------------------------------------------------------------------
+SHADOW_DSN = os.environ.get(
+    "DEPLOYRISK_SHADOW_DSN",
+    "postgresql://deployrisk_shadow:deployrisk_shadow@localhost:54323/postgres",
+)
+
+
+@pytest.fixture(scope="module")
+def shadow_config() -> ShadowConfig:
+    """pg_dump from PATH, or else the one inside the pg-shadow container.
+
+    The container reaches prod as pg-prod:5432 on the compose network, so the
+    dump DSN differs from PROD_DSN; ``dump_source_dsn`` gives the right one.
+    """
+    try:
+        psycopg.connect(SHADOW_DSN, connect_timeout=3).close()
+    except psycopg.OperationalError as exc:
+        pytest.skip(f"shadow not reachable ({exc.__class__.__name__}); run `make up`")
+    if cmd := os.environ.get("DEPLOYRISK_PG_DUMP"):
+        return ShadowConfig(SHADOW_DSN, pg_dump=tuple(shlex.split(cmd)))
+    if shutil.which("pg_dump"):
+        return ShadowConfig(SHADOW_DSN)
+    return ShadowConfig(SHADOW_DSN, pg_dump=DOCKER_PG_DUMP)
+
+
+DOCKER_PG_DUMP = ("docker", "exec", "-e", "PGPASSWORD", "deployrisk-pg-shadow", "pg_dump")
+
+
+def dump_source_dsn(config: ShadowConfig) -> str:
+    """The prod DSN as seen from wherever pg_dump runs."""
+    if tuple(config.pg_dump) == DOCKER_PG_DUMP:
+        return os.environ.get(
+            "DEPLOYRISK_PROD_DSN_FROM_SHADOW", f"postgresql://{RO}@pg-prod:5432/app"
+        )
+    return PROD_DSN
