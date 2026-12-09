@@ -65,7 +65,7 @@ def _differs(db: DbRelease) -> Iterator[Finding]:
         released = db.release.get(key)
         if released is not None and released.same_as(tested):
             continue
-        evidence: dict[str, JsonValue] = {"diff": _version_diff(key, tested, released)}
+        evidence: dict[str, JsonValue] = {"diff": version_diff(key, tested, released)}
         failed = _failed_statement(db, key)
         if released is None:
             message = f"{key.display()} is on test, but the patch removes it"
@@ -205,11 +205,11 @@ def _db_prod_reverted(db: DbRelease) -> Iterator[Finding]:
             f"the patch replaces {key.display()}, which was changed directly on prod "
             "since the baseline; that change would be lost",
             location=db.location(key),
-            evidence={"diff": _version_diff(key, prod, db.release.get(key))},
+            evidence={"diff": version_diff(key, prod, db.release.get(key))},
         )  # fmt: skip
 
 
-def _version_diff(key: ObjectKey, old: ObjectVersion, new: ObjectVersion | None) -> str:
+def version_diff(key: ObjectKey, old: ObjectVersion, new: ObjectVersion | None) -> str:
     """A readable diff: normalized bodies for routines, plain text for the rest."""
     old_text, new_text = old.text or "", (new.text or "") if new is not None else ""
     if is_routine(key):

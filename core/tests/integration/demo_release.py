@@ -2,18 +2,20 @@
 
 from pathlib import Path
 
-from deployrisk.connectors.code import CodeOptions, snapshot_code
+from deployrisk.connectors.code import CodeOptions, link_code_to_db, snapshot_code
+from deployrisk.connectors.config import new_run_key, snapshot_config
 from deployrisk.connectors.git import GitRepo
 from deployrisk.connectors.postgres import PgConnection
 from deployrisk.connectors.postgres_catalog import snapshot_database
 from deployrisk.connectors.shadow import ShadowConfig, build_shadow
 from deployrisk.connectors.sql_patch import read_patch
-from deployrisk.engine.checks.inputs import CodeRelease, DbRelease, Release
+from deployrisk.engine.checks.inputs import CodeRelease, ConfigRelease, DbRelease, Release
 from tests.integration.conftest import dump_source_dsn
 from tests.sql_files import DEMO
 
 SCENARIOS = {"good": "release/142", "flawed": "release/142-flawed"}
 CODE_OPTIONS = CodeOptions(db_schemas=["loyalty", "reporting"])
+ENV_SPECIFIC = ["DATABASE_URL"]  # as in demo/deployrisk.yml
 
 
 def demo_release(
@@ -52,5 +54,18 @@ def demo_release(
         test_not_in_release=repo.commits(ref, "env/test"),
         prod_not_in_release=repo.commits(ref, "env/prod"),
         release_not_in_prod=repo.commits("env/prod", ref),
+        prod_not_in_test=repo.commits("env/test", "env/prod"),
+        test_not_in_prod=repo.commits("env/prod", "env/test"),
     )
-    return Release(scenario, db, code_release)
+    key = new_run_key()
+
+    def config(env: str):  # type: ignore[no-untyped-def]
+        return snapshot_config(DEMO / "config" / f"{env}.env", environment=env, run_key=key,
+                               env_specific=ENV_SPECIFIC)  # fmt: skip
+
+    return Release(
+        scenario, db, code_release,
+        config=ConfigRelease(test=config("test"), prod=config("prod")),
+        release_links=link_code_to_db(code_release.release, db.release),
+        test_links=link_code_to_db(code_release.test, db.test),
+    )  # fmt: skip

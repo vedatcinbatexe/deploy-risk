@@ -108,11 +108,15 @@ A small **Next.js (App Router, TypeScript)** app, `loyalty-web`, on top of the s
 - `engine/checks/patch_verification.py`: DIFFERS (normalized line diff, function header changes, "statement failed"), MISSING (through unresolved body references and edges), EXTRA, WRONG_TARGET (another schema, signature or name with the same definition), PROD_CHANGE_REVERTED for code and, with a baseline, for the DB; UNTESTED_CODE with the responsible commits; MISSING_MODULE with the left-out commit.
 - Demo: flawed → exactly F1, F2, F3b, F4, F5, F7, F8, F9 with file:line locations; good → nothing.
 
-### A7. Combined graph + Drift Detection ⬜
+### A7. Combined graph + Drift Detection ✅
 - `engine/graph.py`: one graph over code, DB and config objects, with typed edges.
 - `engine/checks/drift.py`, using the rules in ARCHITECTURE §4.3: `INTERSECTING_DRIFT` (with the path, possibly crossing layers), `PROD_ONLY_CHANGE` (code: commits in `test..prod`; DB: needs a baseline), `CONFIG_DRIFT`, `UNRELATED_DRIFT`.
 
-**Done when:** every drift row in `EXPECTED.md` is reported with the right code and path, both with and without a DB baseline.
+**Done when:** every drift row in `EXPECTED.md` is reported with the right code and path, both with and without a DB baseline. ✅
+- `engine/graph.py`: the union of T and R edges in every layer plus code → DB links; shortest one-direction path (release ⇒ drift or drift ⇒ release), `max_hops` default 2.
+- `engine/checks/drift.py`: drift = R ≠ T minus what Patch Verification reported (subjects and their paths). PROD_ONLY_CHANGE (code: commits in T..P by patch-id; DB: P ≠ baseline), INTERSECTING_DRIFT, UNRELATED_DRIFT, CONFIG_DRIFT for keys read by release files (env_specific skipped; a key missing in prod is left to CONFIG_MISSING).
+- Inputs: `CodeRelease` gains the T..P / P..T commits; `Release` gains `ConfigRelease` and the code → DB links of both sides.
+- Demo: good → G1–G3 and G5–G9 with their paths (G3 becomes INTERSECTING_DRIFT without a baseline); flawed → F12, F14–F18 and the DB drift of F19.
 
 ### A8. Environment Consistency ⬜
 - `engine/checks/consistency.py`, using the rules in ARCHITECTURE §4.2.

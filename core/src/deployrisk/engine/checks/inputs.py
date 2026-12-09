@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Final
 
+from deployrisk.connectors.code import CodeDbLinks
 from deployrisk.connectors.git import Commit, unmatched
 from deployrisk.connectors.shadow import AppliedStatement
 from deployrisk.engine.findings import SourceLocation
@@ -75,6 +76,8 @@ class CodeRelease:
     test_not_in_release: Sequence[Commit] = ()  # R..T
     prod_not_in_release: Sequence[Commit] = ()  # R..P
     release_not_in_prod: Sequence[Commit] = ()  # P..R
+    prod_not_in_test: Sequence[Commit] = ()  # T..P (for PROD_ONLY_CHANGE)
+    test_not_in_prod: Sequence[Commit] = ()  # P..T
 
     @cached_property
     def changes(self) -> SnapshotDiff:
@@ -99,6 +102,19 @@ class CodeRelease:
         """Prod commits whose change the release doesn't contain."""
         return unmatched(self.prod_not_in_release, self.release_not_in_prod)
 
+    @cached_property
+    def prod_not_on_test(self) -> list[Commit]:
+        """Prod commits whose change test never had (hotfixes)."""
+        return unmatched(self.prod_not_in_test, self.test_not_in_prod)
+
+
+@dataclass(frozen=True)
+class ConfigRelease:
+    """Config doesn't change in the MVP: R = P. Digests share one run key."""
+
+    test: Snapshot
+    prod: Snapshot
+
 
 @dataclass(frozen=True)
 class Release:
@@ -107,6 +123,10 @@ class Release:
     name: str
     db: DbRelease | None = None
     code: CodeRelease | None = None
+    config: ConfigRelease | None = None
+    # code → DB links (connectors.code.link_code_to_db): R code with the shadow, T code with T
+    release_links: CodeDbLinks | None = None
+    test_links: CodeDbLinks | None = None
 
 
 # ---------------------------------------------------------------------------------------
