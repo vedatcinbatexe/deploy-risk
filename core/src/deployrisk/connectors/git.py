@@ -1,7 +1,7 @@
 """Read-only access to a local git clone (ARCHITECTURE §3.1).
 
 Only plumbing commands that read are ever run (``rev-parse``, ``ls-tree``,
-``cat-file``, ``rev-list``, ``log``, ``patch-id``); there is no method that
+``cat-file``, ``rev-list``, ``log``, ``diff``, ``patch-id``); there is no method that
 writes. ``GIT_OPTIONAL_LOCKS=0`` stops git from refreshing the index as a side
 effect, and the user's and system git config are ignored so aliases, hooks or
 pagers can't change the output.
@@ -28,6 +28,7 @@ _ENV: Final = {
     "GIT_TERMINAL_PROMPT": "0",
     "LC_ALL": "C",
 }
+_REMOTE: Final = "origin/"
 _RECORD: Final = "\x1e"
 _FIELD: Final = "\x1f"
 
@@ -89,10 +90,32 @@ class GitRepo:
 
     # --- refs and trees ----------------------------------------------------------------
     def resolve(self, ref: str) -> str:
-        """Full commit SHA of a ref (branch, tag, SHA, ``HEAD~2`` …)."""
+        """Full commit SHA of a ref (branch, tag, SHA, ``HEAD~2`` …).
+
+        A branch that exists only as ``origin/<ref>`` resolves too: a CI checkout
+        has the environment branches (``env/test``) as remote-tracking refs only.
+        """
         if ref.startswith("-"):
             raise GitError(f"invalid ref: {ref!r}")
+        try:
+            return self._rev_parse(ref)
+        except GitError:
+            if ref.startswith(_REMOTE):
+                raise
+            try:
+                return self._rev_parse(_REMOTE + ref)
+            except GitError:
+                pass
+            raise
+
+    def _rev_parse(self, ref: str) -> str:
         return self._git("rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}").strip()
+
+    def changed_files(self, base: str, head: str) -> list[str]:
+        """Paths ``head`` changed since it diverged from ``base`` (``git diff base...head``)."""
+        span = f"{self.resolve(base)}...{self.resolve(head)}"
+        out = self._run(["diff", "--name-only", "-z", "--no-renames", span])
+        return [p.decode("utf-8", errors="surrogateescape") for p in out.split(b"\0") if p]
 
     def tree(self, ref: str) -> dict[str, TreeEntry]:
         """Every file at ``ref``. Submodules are skipped."""

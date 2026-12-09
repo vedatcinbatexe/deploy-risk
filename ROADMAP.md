@@ -161,12 +161,19 @@ A small **Next.js (App Router, TypeScript)** app, `loyalty-web`, on top of the s
 
 ## Phase B: Integration and service
 
-### B1. GitHub Action + PR comment ⬜
+### B1. GitHub Action + PR comment 🟡
 - `action.yml` (Docker or composite) that runs `deployrisk analyze` with the PR head as the release ref, plus the SQL patch folder if the PR changes one.
 - Posts or updates a **single sticky PR comment** with the Markdown report, and sets a check run status (pass, warn or fail).
 - An example workflow in `examples/github/`.
 
 **Done when:** a PR on the demo app repo with the flawed release gets the comment and a failing check.
+- ✅ `action.yml`: a composite action (setup-python, `pip install core`, `deployrisk github`). Inputs reach the script only through env vars (no `${{ }}` in `run:`), so a branch name can't inject shell.
+- ✅ `deployrisk github`: release = the PR head; the SQL patch = the folder, `.zip` or `.sql` the PR changes under `patch-root` (two changed patches are an error); writes `report.md/.json/.xml`, the job summary, outputs (`level`, `score`, `verdict`, …) and `::error`/`::warning` annotations on repo files; exits 1 only on `fail`.
+- ✅ The verdict: `fail` at `fail-on`, `warn` at `warn-on` (annotations and the comment), else `pass`. It needs only `pull-requests: write`, not the Checks API.
+- ✅ One sticky comment, found again by a hidden marker and updated; shortened at a section boundary past 60,000 characters. A failing comment API call is a warning, never hides the result.
+- ✅ Git resolves `env/test` as `origin/env/test` when only the remote branch exists (an Actions checkout).
+- ✅ `examples/github/deployrisk.yml`; CI runs the action itself on the demo: flawed → `fail BLOCKER 100`, good → `warn HIGH 50`.
+- ⬜ The "done when" PR: needs the demo app repo on GitHub with its databases reachable from the runner.
 
 ### B2. Test Impact ⬜
 - Module mapping rules in `deployrisk.yml` (path prefix, Next.js route, or SQL schema → module).

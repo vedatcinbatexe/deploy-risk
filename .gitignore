@@ -31,3 +31,6 @@ node_modules/
 
 # Demo build output (rebuilt by demo/make_app_repo.sh)
 demo/.generated/
+
+# GitHub Action reports
+deployrisk-report/

@@ -1,0 +1,57 @@
+# Copy to .github/workflows/deployrisk.yml in your application repository.
+#
+# Needs, from the runner:
+#   - read-only access to your test and prod databases, and a shadow Postgres server
+#     (DeployRisk creates and drops a scratch database there; it never writes elsewhere);
+#   - pg_dump with the same major version as prod;
+#   - the environment branches (env/test, env/prod in deployrisk.yml), hence fetch-depth: 0.
+# Keep the DSNs in repository or environment secrets; deployrisk.yml reads them as ${VAR}.
+name: DeployRisk
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write  # the sticky report comment
+
+jobs:
+  deployrisk:
+    runs-on: ubuntu-latest  # or a self-hosted runner inside your network
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # env/test and env/prod, and the PR's history
+
+      - name: Install pg_dump 16 (match your prod major version)
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] \
+            https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-16
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+
+      - name: DeployRisk
+        id: deployrisk
+        uses: vedatcinbatexe/deploy-risk@main  # pin a release tag once v0.2.0 is out
+        with:
+          config: deployrisk.yml
+          patch-root: |
+            db/patches
+          fail-on: blocker
+          warn-on: high
+        env:
+          DEPLOYRISK_TEST_DSN: ${{ secrets.DEPLOYRISK_TEST_DSN }}
+          DEPLOYRISK_PROD_DSN: ${{ secrets.DEPLOYRISK_PROD_DSN }}
+          DEPLOYRISK_BASELINE_DSN: ${{ secrets.DEPLOYRISK_BASELINE_DSN }}
+          DEPLOYRISK_SHADOW_DSN: ${{ secrets.DEPLOYRISK_SHADOW_DSN }}
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployrisk-report
+          path: deployrisk-report/

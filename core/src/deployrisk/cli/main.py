@@ -10,16 +10,23 @@ import psycopg
 import typer
 
 from deployrisk import __version__
+from deployrisk.cli.common import (
+    EXIT_OK,
+    EXIT_RISK,
+    ConfigOption,
+    FailOn,
+    analyze_project,
+    fail,
+    summary_line,
+)
+from deployrisk.cli.github import github
 from deployrisk.connectors.postgres import connect_readonly, redact_dsn, server_info
 from deployrisk.connectors.postgres_catalog import CatalogOptions, snapshot_database
-from deployrisk.engine.analysis import build_report, run_checks
 from deployrisk.engine.findings import Severity
 from deployrisk.engine.jsonutil import dumps
 from deployrisk.project import ProjectError, load_project
 from deployrisk.report import Format, render
-from deployrisk.runner import Request, RunError, build_release
-
-EXIT_OK, EXIT_RISK, EXIT_ERROR = 0, 1, 2
+from deployrisk.runner import Request
 
 app = typer.Typer(
     name="deployrisk",
@@ -67,29 +74,10 @@ def ping(dsn: DsnOption) -> None:
         )
 
 
-class FailOn(StrEnum):
-    BLOCKER = "blocker"
-    HIGH = "high"
-    MEDIUM = "medium"
-    LOW = "low"
-    NEVER = "never"
-
-
 class Env(StrEnum):
     TEST = "test"
     PROD = "prod"
     BASELINE = "baseline"
-
-
-ConfigOption = Annotated[
-    Path,
-    typer.Option("--config", "-c", envvar="DEPLOYRISK_CONFIG", help="Project file."),
-]
-
-
-def _fail(message: str) -> typer.Exit:
-    typer.secho(f"✗ {message}", fg="red", err=True)
-    return typer.Exit(code=EXIT_ERROR)
 
 
 @app.command()
@@ -111,29 +99,17 @@ def analyze(
     ] = True,
 ) -> None:
     """Analyze a release against test and prod, and report its risk."""
-    try:
-        project = load_project(config)
-        release, info = build_release(
-            project, Request(release_ref, sql_patch.resolve() if sql_patch else None, baseline)
-        )
-    except (ProjectError, RunError) as exc:
-        raise _fail(str(exc)) from exc
-    report = build_report(
-        run_checks(release, max_hops=project.max_hops),
-        release=info, ignore=project.ignore, severity=project.severity,
-    )  # fmt: skip
-    threshold = None if fail_on is FailOn.NEVER else Severity.parse(fail_on.value)
+    report, _ = analyze_project(
+        config, Request(release_ref, sql_patch.resolve() if sql_patch else None, baseline)
+    )
+    threshold = fail_on.severity
     text = render(report, fmt, fail_on=threshold or Severity.BLOCKER)
     if out is None:
         typer.echo(text, nl=False)
     else:
         out.write_text(text, encoding="utf-8")
-    level = report.level or Severity.LOW
-    summary = (f"Risk {level.name} (score {report.score}/100), {len(report.findings)} findings"
-               + (f", {len(report.suppressed)} ignored" if report.suppressed else "")
-               + (f" → {out}" if out else ""))  # fmt: skip
-    failed = threshold is not None and level >= threshold
-    typer.secho(summary, fg="red" if failed else "green", err=True)
+    failed = threshold is not None and (report.level or Severity.LOW) >= threshold
+    typer.secho(summary_line(report, out), fg="red" if failed else "green", err=True)
     raise typer.Exit(code=EXIT_RISK if failed else EXIT_OK)
 
 
@@ -147,18 +123,21 @@ def snapshot(
     try:
         project = load_project(config)
     except ProjectError as exc:
-        raise _fail(str(exc)) from exc
+        raise fail(str(exc)) from exc
     environment = project.test if env is Env.TEST else project.prod
     dsn = project.prod.baseline_db if env is Env.BASELINE else environment.db
     if not dsn or dsn.endswith(".json"):
-        raise _fail(f"no {env.value} database DSN is configured")
+        raise fail(f"no {env.value} database DSN is configured")
     try:
         with connect_readonly(dsn) as conn:
             snap = snapshot_database(conn, environment=env.value, options=CatalogOptions())
     except psycopg.Error as exc:
-        raise _fail(f"cannot read the {env.value} database ({redact_dsn(dsn)})") from exc
+        raise fail(f"cannot read the {env.value} database ({redact_dsn(dsn)})") from exc
     out.write_text(dumps(snap.to_json()), encoding="utf-8")
     typer.echo(f"✓ {len(snap)} objects from {redact_dsn(dsn)} → {out}")
+
+
+app.command()(github)
 
 
 if __name__ == "__main__":  # pragma: no cover

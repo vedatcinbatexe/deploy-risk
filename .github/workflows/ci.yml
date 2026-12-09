@@ -62,6 +62,66 @@ jobs:
         if: always()
         run: docker compose down -v
 
+  action:
+    name: GitHub Action on the demo
+    runs-on: ubuntu-latest
+    env:
+      DEPLOYRISK_TEST_DSN: postgresql://deployrisk_ro:deployrisk_ro@localhost:54321/app
+      DEPLOYRISK_PROD_DSN: postgresql://deployrisk_ro:deployrisk_ro@localhost:54322/app
+      DEPLOYRISK_BASELINE_DSN: postgresql://deployrisk_ro:deployrisk_ro@localhost:54322/app_baseline
+      DEPLOYRISK_SHADOW_DSN: postgresql://deployrisk_shadow:deployrisk_shadow@localhost:54323/postgres
+      DEPLOYRISK_PG_DUMP: docker exec -e PGPASSWORD deployrisk-pg-shadow pg_dump
+      DEPLOYRISK_DUMP_SOURCE_DSN: postgresql://deployrisk_ro:deployrisk_ro@pg-prod:5432/app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start databases and load demo dataset
+        run: |
+          make up
+          make seed
+
+      - name: Flawed release (must fail the check)
+        id: flawed
+        uses: ./
+        continue-on-error: true
+        with:
+          config: demo/deployrisk.yml
+          release-ref: release/142-flawed
+          sql-patch: demo/patches/flawed
+          comment: "false"
+          out-dir: reports/flawed
+
+      - name: Good release (must warn, not fail)
+        id: good
+        uses: ./
+        with:
+          config: demo/deployrisk.yml
+          release-ref: release/142
+          sql-patch: demo/patches/good
+          comment: "false"
+          out-dir: reports/good
+
+      - name: Check the outputs
+        env:
+          FLAWED: ${{ steps.flawed.outcome }} ${{ steps.flawed.outputs.verdict }} ${{ steps.flawed.outputs.level }} ${{ steps.flawed.outputs.score }} ${{ steps.flawed.outputs.findings }}
+          GOOD: ${{ steps.good.outcome }} ${{ steps.good.outputs.verdict }} ${{ steps.good.outputs.level }} ${{ steps.good.outputs.score }} ${{ steps.good.outputs.findings }}
+        run: |
+          echo "flawed: $FLAWED"; echo "good: $GOOD"
+          test "$FLAWED" = "failure fail BLOCKER 100 22"
+          test "$GOOD" = "success warn HIGH 50 10"
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: action-reports
+          path: reports/
+          if-no-files-found: ignore
+
+      - name: Stop databases
+        if: always()
+        run: docker compose down -v
+
   docker:
     name: core image builds
     runs-on: ubuntu-latest

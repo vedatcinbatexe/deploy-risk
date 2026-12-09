@@ -44,6 +44,18 @@ deployrisk snapshot --env prod --out prod-baseline.json   # after a deployment: 
 
 Exit codes: `0` below `--fail-on`, `1` at or above it, `2` when an input can't be read.
 
+### On pull requests (GitHub Actions)
+
+The repository is also a GitHub Action. It analyzes the PR head (and the SQL patch the PR changes), keeps one up-to-date report comment on the PR, annotates the changed files and fails the check at `fail-on`. See [examples/github/deployrisk.yml](examples/github/deployrisk.yml):
+
+```yaml
+- uses: vedatcinbatexe/deploy-risk@main
+  with:
+    patch-root: db/patches
+    fail-on: blocker
+    warn-on: high
+```
+
 `make help` lists every command. `make reset` deletes all local database data.
 
 ## Repository layout
