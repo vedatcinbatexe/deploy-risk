@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "deployrisk"
-version = "0.0.1"
-description = "Pre-deployment risk analysis for database patches"
+version = "0.1.0"
+description = "Pre-deployment risk analysis for code, database patches and config"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Proprietary" }

@@ -78,9 +78,13 @@ typecheck: ## mypy (strict)
 test: ## Unit tests with coverage (integration tests skip if DBs are down)
 	cd $(CORE) && ../$(BIN)/pytest --cov --cov-report=term
 
+.PHONY: coverage-engine
+coverage-engine: ## Fail if engine/ coverage is below 80% (Milestone A); run after `make test`
+	cd $(CORE) && ../$(BIN)/coverage report --include='*/deployrisk/engine/*' --fail-under=80
+
 .PHONY: test-integration
 test-integration: ## Only the tests that need the docker databases
 	cd $(CORE) && ../$(BIN)/pytest -m integration
 
 .PHONY: check
-check: lint typecheck test ## Everything CI runs
+check: lint typecheck test coverage-engine ## Everything CI runs

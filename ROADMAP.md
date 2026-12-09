@@ -153,8 +153,9 @@ A small **Next.js (App Router, TypeScript)** app, `loyalty-web`, on top of the s
 
 ### ✅ Milestone A: "Engine works"
 - The demo E2E test (code + DB + config) is green in CI and coverage of `engine/` is ≥ 80%.
-- Tag `v0.1.0`.
-- **Demo-able to pilot candidates from a laptop.**
+  - CI (`.github/workflows/ci.yml`) runs lint, types and every test against the docker-compose stack with `DEPLOYRISK_REQUIRE_DB=1`, so a database that is down fails the run instead of skipping the integration tests. Then `make coverage-engine` (fails under 80%; currently 99%) and `make demo`, whose reports are kept as a build artifact.
+- Tag `v0.1.0` (the package version is 0.1.0).
+- **Demo-able to pilot candidates from a laptop:** `make install up seed demo`.
 
 ---
 

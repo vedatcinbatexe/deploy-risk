@@ -11,8 +11,13 @@ concurrency:
 
 jobs:
   core:
-    name: core (lint, types, tests)
+    name: core (lint, types, tests, demo E2E)
     runs-on: ubuntu-latest
+    env:
+      # integration tests fail (not skip) when a database is down
+      DEPLOYRISK_REQUIRE_DB: "1"
+      # pg_dump must match the server's major version: use the one in pg-shadow
+      DEPLOYRISK_PG_DUMP: docker exec -e PGPASSWORD deployrisk-pg-shadow pg_dump
     steps:
       - uses: actions/checkout@v4
 
@@ -36,8 +41,22 @@ jobs:
           make up
           make seed
 
-      - name: Tests (unit + integration)
+      - name: Tests (unit + integration, including the demo E2E)
         run: make test
+
+      - name: Coverage of engine/ (≥ 80%)
+        run: make coverage-engine
+
+      - name: Analyze the demo releases with the CLI
+        run: make demo
+
+      - name: Upload demo reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-reports
+          path: demo/.generated/report-*.md
+          if-no-files-found: ignore
 
       - name: Stop databases
         if: always()
@@ -51,4 +70,7 @@ jobs:
       - name: Build core image
         run: docker build -t deployrisk/core:ci core
       - name: Smoke test
-        run: docker run --rm deployrisk/core:ci version
+        run: |
+          docker run --rm deployrisk/core:ci version
+          docker run --rm --entrypoint git deployrisk/core:ci --version
+          docker run --rm --entrypoint pg_dump deployrisk/core:ci --version

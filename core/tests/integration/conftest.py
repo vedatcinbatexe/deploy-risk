@@ -2,7 +2,9 @@
 
     make up && make seed && make test-integration
 
-They are skipped automatically when the databases are not reachable.
+They are skipped automatically when the databases are not reachable, unless
+DEPLOYRISK_REQUIRE_DB=1 (set in CI): then an unreachable database is a failure,
+so a broken stack can't turn the run green by skipping.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ import os
 import shlex
 import shutil
 from collections.abc import Iterator
+from typing import NoReturn
 
 import psycopg
 import pytest
@@ -26,11 +29,17 @@ BASELINE_DSN = os.environ.get(
 )
 
 
+def _unavailable(message: str) -> NoReturn:
+    if os.environ.get("DEPLOYRISK_REQUIRE_DB") == "1":
+        pytest.fail(f"{message} and DEPLOYRISK_REQUIRE_DB=1", pytrace=False)
+    pytest.skip(message)
+
+
 def _connect(dsn: str) -> psycopg.Connection[tuple[object, ...]]:
     try:
         return connect_readonly(dsn, connect_timeout=3)
     except psycopg.OperationalError as exc:
-        pytest.skip(f"database not reachable ({exc.__class__.__name__}); run `make up seed`")
+        _unavailable(f"database not reachable ({exc.__class__.__name__}); run `make up seed`")
 
 
 @pytest.fixture(scope="module")
@@ -68,7 +77,7 @@ def shadow_config() -> ShadowConfig:
     try:
         psycopg.connect(SHADOW_DSN, connect_timeout=3).close()
     except psycopg.OperationalError as exc:
-        pytest.skip(f"shadow not reachable ({exc.__class__.__name__}); run `make up`")
+        _unavailable(f"shadow not reachable ({exc.__class__.__name__}); run `make up`")
     if cmd := os.environ.get("DEPLOYRISK_PG_DUMP"):
         return ShadowConfig(SHADOW_DSN, pg_dump=tuple(shlex.split(cmd)))
     if shutil.which("pg_dump"):
